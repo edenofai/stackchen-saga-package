@@ -1,13 +1,34 @@
-"""Shared test helpers: temp copies of the shipped prompts and settings, so tests never edit the real ones."""
+"""Shared test helpers: a stand-in backend, and temp copies of the shipped prompts and settings, so tests never edit
+the real ones."""
 
 import shutil
 import tempfile
 from pathlib import Path
 
 from stackchan.prompts import Prompts
+from stackchan.status import row
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class Backend:
+    """Answers nothing: a robot's session lasts until its socket closes."""
+    mic_rate = 16000
+    visemes = False
+
+    async def start(self):
+        pass
+
+    async def stop(self):
+        pass
+
+    async def session(self, device):
+        async for _ in device.events():
+            pass
+
+    async def describe(self):
+        return [row("Mode", "Test")]
 
 
 def temp_folder(test):

@@ -17,24 +17,7 @@ from stackchan.server import make_app
 from stackchan.settings import SettingsFile, settings
 from stackchan.status import INFO, STATUS, Log, Robots, announce, row
 from stackchan.tools import HEAD
-from support import copy_settings, make_prompts
-
-
-class Backend:
-    mic_rate = 16000
-    visemes = False
-
-    async def start(self):
-        pass
-
-    async def stop(self):
-        pass
-
-    async def session(self, device):
-        pass
-
-    async def describe(self):
-        return [row("Mode", "Test")]
+from support import Backend, copy_settings, make_prompts
 
 
 class AdminTest(unittest.IsolatedAsyncioTestCase):

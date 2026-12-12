@@ -114,7 +114,7 @@ def make_app(token, backend, admin=None):
                     task.cancel()
         except (TimeoutError, ValueError, KeyError, ClientError, RuntimeError, OSError) as exc:
             logging.warning("Voice session ended: %s", exc)
-            await ws.close(code=1011, message=b"Voice session failed; check the bridge log")
+            await ws.close(code=WSCloseCode.INTERNAL_ERROR, message=b"Voice session failed; check the bridge log")
         finally:
             sockets.discard(ws)
             if device is not None:
@@ -152,8 +152,7 @@ def make_app(token, backend, admin=None):
         # At shutdown aiohttp discards what robots send but keeps their connections open for up to 60 s, so a
         # robot would stay listening, deaf to its wake word, and not reach a restarted bridge. A close frame
         # sends it to idle now.
-        await asyncio.gather(*(ws.close(code=WSCloseCode.GOING_AWAY, message=b"Bridge stopping")
-                               for ws in list(sockets)), return_exceptions=True)
+        await asyncio.gather(*(ws.close(code=WSCloseCode.GOING_AWAY, message=b"Bridge stopping") for ws in sockets))
 
     async def stop(app):
         await backend.stop()

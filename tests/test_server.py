@@ -5,25 +5,7 @@ from aiohttp import WSCloseCode, WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
 from stackchan.server import make_app
-from stackchan.status import row
-
-
-class Backend:
-    mic_rate = 16000
-    visemes = False
-
-    async def start(self):
-        pass
-
-    async def stop(self):
-        pass
-
-    async def session(self, device):
-        async for _ in device.events():  # a conversation lasts until the socket closes
-            pass
-
-    async def describe(self):
-        return [row("Mode", "Test")]
+from support import Backend
 
 
 class ShutdownTest(unittest.IsolatedAsyncioTestCase):
