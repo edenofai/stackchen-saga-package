@@ -32,9 +32,9 @@ class Conversation:
         self.turns = deque()  # (input item ID, local time heard) of turns committed but not yet answered
         self.turn_item = None  # the input the response in flight answers; None for a tool follow-up
         self.turn_time = None
-        self.followup_pending = False  # tool results wait for a reply
+        self.followup_pending = False
         # The item IDs each response.create sends as its whole input. Server VAD adds a turn to the conversation
-        # before the bridge sees it committed, so the default context could include a turn still waiting its reply.
+        # before the bridge sees it committed, so the default context could include a turn still waiting for its reply.
         self.reply_context = []
         self.reply_in_flight = False
         self.interrupted = False  # applies to the one requested response, including before its ID arrives
@@ -180,7 +180,7 @@ class Conversation:
         }})
 
     async def finish_response(self, response):
-        """Keep or delete a finished response's items, play its audio and run its calls, then request what's next.
+        """Keep or delete a finished response's items, queue its audio and run its calls, then request what's next.
 
         stay_quiet drops the response's audio. As the only call in the response to a new turn, it also deletes that
         turn's input, so overheard speech leaves nothing in the conversation."""
@@ -193,17 +193,21 @@ class Conversation:
         quiet = any(call["name"] == "stay_quiet" for call in calls)
         # Only the response to a new turn has a turn_item, so a tool follow-up never dismisses what was said.
         dismiss = completed and quiet and len(calls) == 1 and self.turn_item is not None
-        keep_audio, run_calls = completed and not quiet, completed and not dismiss
+        keep_audio = completed and not quiet
+        run_calls = completed and not dismiss
         to_delete = [self.turn_item] if dismiss else []
         self.turn_item = None
         for item in response["output"]:
             if item["type"] == "message" and item.get("role") == "assistant":
                 keep = keep_audio and item["id"] in audio  # the model remembers only what StackChan said aloud
             elif item["type"] == "function_call":
-                keep = run_calls  # its output, which call_tools sends, needs it
+                keep = run_calls  # the output call_tools sends for a call refers to it
             else:
                 continue
-            (self.reply_context if keep else to_delete).append(item["id"])
+            if keep:
+                self.reply_context.append(item["id"])
+            else:
+                to_delete.append(item["id"])
         if keep_audio:
             for item_id, pcm in audio.items():
                 self.audio.put_nowait((item_id, pcm))

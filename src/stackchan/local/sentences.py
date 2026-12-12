@@ -12,7 +12,7 @@ HAN = re.compile(r"[㐀-鿿豈-﫿]")  # CJK ideographs, including compatibility
 
 
 def split(text):
-    """The sentences of text, each ready to be synthesized and voiced while the next one is."""
+    """Split text into speakable sentences, so each can be voiced while the next is synthesized."""
     pieces, start = [], 0
     for match in SENTENCE.finditer(text):
         pieces.append(text[start:match.end()])

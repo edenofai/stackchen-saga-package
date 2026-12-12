@@ -22,7 +22,7 @@ from .speech import model_name
 from .vad import RATE, Endpointer
 
 
-STEPS = 24  # agent graph steps per reply: about eight model calls, each after a summary check, with tool rounds
+STEPS = 24  # agent graph steps per reply: a summary check, a model call and a tool round each, so about eight calls
 # The firmware sleeps once it has been idle this many seconds with no session open. A robot away this long has
 # (on battery) slept, and its next connection, from a tap or the wake word, starts a new, blank conversation.
 SLEEP = 300
@@ -236,7 +236,7 @@ class Conversation:
                 await voiced.put((sentence, pcm, cues))
 
         async def say(words):
-            if not self.device.speaking:  # the turn isn't silent: show what was heard, and start the reply
+            if not self.device.speaking:  # the turn's first words: only now is it known not to be silent
                 await self.device.send("stt", text=text)
                 await self.device.start_speaking()
             for sentence in split(words):

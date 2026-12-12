@@ -34,7 +34,7 @@ CASES = (
 )
 MIC_SAMPLES = MIC_RATE * 60 // 1000  # 60 ms Opus frames, as the robot sends
 LEAD_MS = 300
-TAIL_MS = 1400  # longer than the Local endpointer's 950 ms of closing silence
+TAIL_MS = 1400  # longer than the Local endpointer's closing silence
 
 
 def speech_clip(text, path, voice):
