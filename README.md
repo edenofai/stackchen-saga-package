@@ -105,10 +105,10 @@ While listening automatically, StackChan stays quiet when you speak to other peo
 | “Nod.” | StackChan tilts its head 8° and back twice and can keep talking while it moves. |
 | “Shake your head.” | StackChan turns its head up to 8° to each side twice, then returns to its starting angle. |
 | “What am I holding?” | StackChan takes one photo for the active model. The bridge handles the JPEG in memory. |
-| “What’s the weather in New York?” | StackChan looks it up on the web and names a source. |
+| “What’s the weather in New York?” | StackChan says it needs a moment, looks it up on the web, and names a source. |
 | “Good night, StackChan.” | StackChan says goodbye, turns to face forward, and closes the session. It faces forward again when it falls asleep. Two minutes of silence also ends the session. |
 
-StackChan’s personality, including the gestures above, is in `prompts/personality.md`. In local mode, **Voice by language** in the console picks the Kokoro voice for each language. [Personality](prompts/personality.md) · [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
+StackChan’s personality is in `prompts/personality.md`. When to gesture, search, speak, or stay quiet is described by each tool in code. In local mode, **Voice by language** in the console picks the Kokoro voice for each language. [Personality](prompts/personality.md) · [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
 
 With the current Saga firmware, an awake **AI.AGENT** warns once at **20%, 10%, and 5%** as its battery drains. StackChan pulls a sad face and the bridge voices a fresh complaint with the measured charge. If it wakes at 8%, it gives one 8% warning and saves the last one for 5%. Plugging it in resets the warnings. StackChan waits for a gap in conversation and can request a line with the microphone closed. When the bridge is offline you still get the face, and StackChan keeps its usual sleep time. Edit **Low battery** on the console’s **Prompts** page to change the delivery.
 
@@ -132,7 +132,7 @@ Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from so
 
 ## For contributors
 
-The bridge connects StackChan to the Local and Realtime backends. Both backends share the same device tools. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [Console](src/stackchan/admin/)
+The bridge connects StackChan to the Local and Realtime backends. Both backends share the same device tools and `stay_quiet()`, which keeps StackChan silent when speech isn’t meant for it. Local also offers `speak()`; Realtime speaks natively. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [Console](src/stackchan/admin/)
 
 Run the bridge tests on an Apple Silicon Mac without a robot, models, or API credits.
 
