@@ -4,7 +4,7 @@ import asyncio
 import hmac
 import logging
 
-from aiohttp import ClientError, WSMsgType, web
+from aiohttp import ClientError, WSCloseCode, WSMsgType, web
 from yarl import URL
 
 from .audio import notification_ogg
@@ -18,6 +18,7 @@ def make_app(token, backend, admin=None):
     cameras = {}
     robots = Robots()
     active = {}
+    sockets = set()  # every open robot WebSocket, including one still sending its hello
     reminders = {}  # robot -> (number, band, line to retire, line) of its last battery reminder
     preparing = set()
 
@@ -84,6 +85,7 @@ def make_app(token, backend, admin=None):
             raise web.HTTPUnauthorized()
         ws = web.WebSocketResponse(max_msg_size=1024 * 1024)
         await ws.prepare(request)
+        sockets.add(ws)
         device = None
         try:
             message = await ws.receive(timeout=10)
@@ -114,6 +116,7 @@ def make_app(token, backend, admin=None):
             logging.warning("Voice session ended: %s", exc)
             await ws.close(code=1011, message=b"Voice session failed; check the bridge log")
         finally:
+            sockets.discard(ws)
             if device is not None:
                 cameras.pop(device.session_id, None)
                 robots.left(device)
@@ -145,11 +148,19 @@ def make_app(token, backend, admin=None):
         for item in await backend.describe():  # one line per part, as Home's Bridge block shows it
             announce(item)
 
+    async def hang_up(app):
+        # At shutdown aiohttp discards what robots send but keeps their connections open for up to 60 s, so a
+        # robot would stay listening, deaf to its wake word, and not reach a restarted bridge. A close frame
+        # sends it to idle now.
+        await asyncio.gather(*(ws.close(code=WSCloseCode.GOING_AWAY, message=b"Bridge stopping")
+                               for ws in list(sockets)), return_exceptions=True)
+
     async def stop(app):
         await backend.stop()
 
     app = web.Application()
     app.on_startup.append(start)
+    app.on_shutdown.append(hang_up)
     app.on_cleanup.append(stop)
     for method in ("GET", "POST"):
         app.router.add_route(method, "/xiaozhi/ota/{token}", bootstrap)
