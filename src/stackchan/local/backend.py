@@ -236,7 +236,7 @@ class Conversation:
                 await voiced.put((sentence, pcm, cues))
 
         async def say(words):
-            if not self.device.speaking:  # the turn's first words: only now is it known not to be silent
+            if not self.device.speaking:  # show what was heard and start the reply, even with no words yet
                 await self.device.send("stt", text=text)
                 await self.device.start_speaking()
             for sentence in split(words):
