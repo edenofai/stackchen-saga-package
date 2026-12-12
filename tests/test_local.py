@@ -277,9 +277,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first["model"], "test-model")  # from the model setting
             self.assertEqual(first["reasoning_effort"], "low")  # from the reasoning setting
             self.assertEqual([t["function"]["name"] for t in first["tools"]],
-                             ["express", "end_conversation", "search_web", "turn_head"])
+                             ["express", "end_conversation", "search_web", "turn_head", "speak", "stay_quiet"])
             system = first["messages"][0]["content"]
-            self.assertEqual(system, f"Test prompt\n\n{self.prompts['system/spoken']}")
+            self.assertEqual(system, self.prompts["personality"])
             # The time goes with what was said, so the system prompt, and the model server's cache, stay the same.
             self.assertEqual(first["messages"][-1]["content"],
                              "[Local time: 2026-12-10 12:00AM]\nHello! Look left.")
@@ -547,8 +547,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await self.say(device, "Hello again.")
             await self.reply(device)
             first, second = self.requests
-            self.assertTrue(first["messages"][0]["content"].startswith("Test prompt"))
-            self.assertTrue(second["messages"][0]["content"].startswith("You are a pirate robot.\n\n"))
+            self.assertEqual(first["messages"][0]["content"], "Test prompt")
+            self.assertEqual(second["messages"][0]["content"], "You are a pirate robot.")
             self.assertEqual(second["tools"], first["tools"])
             await device.close()
 
@@ -606,8 +606,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.replies = [400]
             with self.assertLogs(level="WARNING") as logs:
                 await self.say(device, "Hello?")
-                events, _ = await self.reply(device)
-            self.assertEqual(events[-1], ("tts", "stop"))
+                with self.assertRaises(TimeoutError):
+                    await device.receive(timeout=0.4)
             self.assertEqual([line for line in logs.output if "Language model" in line or "Local reply" in line],
                              ["WARNING:root:Language model request failed: Error code: 400 - No models loaded"])
             await device.close()

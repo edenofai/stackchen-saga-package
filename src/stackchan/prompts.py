@@ -21,9 +21,6 @@ BOTH, LOCAL = ("local", "realtime"), ("local",)
 REGISTRY = {prompt.name: prompt for prompt in [
     Prompt("personality", "Personality", BOTH,
            "Who StackChan is and how it behaves. It opens the system prompt in both modes."),
-    Prompt("system/spoken", "Spoken replies", LOCAL,
-           "Kokoro reads every character aloud, so this asks for plain sentences. "
-           "Realtime speaks natively and doesn't get it."),
     Prompt("local/memory-summary", "Memory summary", LOCAL,
            "Rewrites older turns as a summary once a conversation grows long. {messages} is replaced by the "
            "turns to summarize.", ("messages",)),
@@ -50,14 +47,6 @@ def stamped(text, when):
     """A user message that says when it was said. The history keeps it, so each turn's prompt only extends the last
     one and the model server reuses its cache; a time in the system prompt would change it every minute."""
     return f"[Local time: {local_time(when)}]\n{text}"
-
-
-def system_prompt(prompts, *, spoken=False):
-    """The personality, with the plain-speech rule when a synthesizer reads the reply."""
-    personality = prompts["personality"]
-    if spoken:
-        return f"{personality}\n\n{prompts['system/spoken']}"
-    return personality
 
 
 def check(prompt, text):

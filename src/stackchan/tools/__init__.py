@@ -8,7 +8,6 @@ from langchain_core.tools import BaseTool
 from pydantic import ValidationError
 
 from ..camera import CAMERA
-from ..prompts import system_prompt
 from ..settings import Invalid, Tools, problems
 from ._base import ToolContext, ToolEntry, tool_schema
 from ._head import HEAD, NATIVE_GESTURES, HeadController
@@ -17,6 +16,8 @@ from .conversation import make_end_conversation
 from .express import make_express
 from .head import make_turn_head
 from .search import make_search_web
+from .speak import speak
+from .stay_quiet import stay_quiet
 
 
 # Tools with fixed schemas, each under its switch in settings.tools (turn_head's is "look"). The expression schema
@@ -45,7 +46,7 @@ def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str],
 
 
 def _build_tools(
-    ctx: ToolContext, *, search: bool, device_tools: Collection[str], enabled: Tools,
+    ctx: ToolContext, *, search: bool, device_tools: Collection[str], enabled: Tools, spoken: bool = False,
 ) -> list[BaseTool]:
     expression = make_express(ctx, device_tools=device_tools, enabled=enabled)
     tools = [expression] if expression is not None else []
@@ -54,14 +55,17 @@ def _build_tools(
         for entry in REGISTRY
         if _is_active(entry, search=search, device_tools=device_tools, enabled=enabled)
     )
+    if spoken:
+        tools.append(speak)
+    tools.append(stay_quiet)
     return tools
 
 
-def tool_specs(*, device_tools: Collection[str], enabled: Tools) -> list[dict]:
+def tool_specs(*, device_tools: Collection[str], enabled: Tools, spoken: bool = False) -> list[dict]:
     """OpenAI function schemas for the tools a robot reporting device_tools would be offered, without a session."""
     # Factories only read ctx when their tool is invoked, so schema export needs no live device.
     no_ctx: Any = None
-    tools = _build_tools(no_ctx, search=enabled.search_web, device_tools=device_tools, enabled=enabled)
+    tools = _build_tools(no_ctx, search=enabled.search_web, device_tools=device_tools, enabled=enabled, spoken=spoken)
     return [tool_schema(t) for t in tools]
 
 
@@ -85,13 +89,13 @@ class Toolbox:
     async def speaking(self) -> None:
         await self.ctx.speaking()
 
-    def instructions(self, spoken: bool = False) -> str:
-        return system_prompt(self.prompts, spoken=spoken)
+    def instructions(self) -> str:
+        return self.prompts["personality"]
 
-    def langchain_tools(self) -> list[BaseTool]:
+    def langchain_tools(self, *, spoken: bool = False) -> list[BaseTool]:
         """Active LangChain tools for this session: enabled in settings and supported by the connected robot."""
         return _build_tools(self.ctx, search=self.ctx.search is not None,
-                           device_tools=self.ctx.device.tools, enabled=self.enabled)
+                           device_tools=self.ctx.device.tools, enabled=self.enabled, spoken=spoken)
 
     def specs(self) -> list[dict]:
         return [tool_schema(t) for t in self.langchain_tools()]

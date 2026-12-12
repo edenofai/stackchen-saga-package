@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from aiohttp import FormData, WSMessage, WSMsgType, web
+from aiohttp import FormData, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 from yarl import URL
 import opuslib_next as opus
@@ -15,7 +15,7 @@ from stackchan.audio import Audio, FRAME_BYTES, FRAME_MS, RATE, SAMPLES
 from stackchan.battery import says_level
 from stackchan.camera import CAMERA
 from stackchan.device import Device
-from stackchan.realtime import Conversation, Realtime
+from stackchan.realtime import Realtime
 from stackchan.server import make_app
 from stackchan.settings import settings
 from stackchan.tools import HEAD, NATIVE_GESTURES
@@ -159,7 +159,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(config["audio"]["input"]["turn_detection"]["create_response"])
             self.assertEqual(config["audio"]["output"]["voice"], "marin")
             initial = {t["name"]: t for t in config["tools"]}
-            self.assertEqual(list(initial), ["express", "end_conversation", "search_web"])
+            self.assertEqual(list(initial), ["express", "end_conversation", "search_web", "stay_quiet"])
             self.assertEqual(set(initial["express"]["parameters"]["properties"]), {"emotion"})
             self.assertEqual(config["instructions"], self.prompts["personality"])
 
@@ -176,10 +176,10 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             await answer("tools/list", {"tools": [{"name": tool} for tool in NATIVE_GESTURES.values()], "nextCursor": "2"})
             self.assertEqual(await answer("tools/list", {"tools": [{"name": HEAD}]}), {"cursor": "2"})
             refreshed = {t["name"]: t["parameters"] for t in (await self.events.get())["session"]["tools"]}
-            self.assertEqual(list(refreshed), ["express", "end_conversation", "search_web", "turn_head"])
+            self.assertEqual(list(refreshed), ["express", "end_conversation", "search_web", "turn_head", "stay_quiet"])
             self.assertEqual(refreshed["express"]["required"], [])
             self.assertEqual(refreshed["express"]["properties"]["gesture"]["enum"], ["nod", "shake_head"])
-            await device.send_json({"type": "listen", "state": "start", "mode": "auto"})
+            await device.send_json({"type": "listen", "state": "start", "mode": "manual"})
             mic = opus.Encoder(16000, 1, "voip").encode(bytes(1920), 960)
             await device.send_bytes(struct.pack("!BBH", 0, 0, len(mic)) + mic)
             recorded = await self.events.get()
@@ -191,7 +191,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                      ("turn_head", {"yaw": 0, "pitch": 99}),
                      ("search_web", {"query": "weather forecast for Shanghai today"}),
                      ("search_web", {"query": "fail"})]
-            await api.send_json({"type": "input_audio_buffer.committed"})
+            await api.send_json({"type": "input_audio_buffer.committed", "item_id": "gesture-request"})
             first_reply = await self.events.get()
             self.assertTrue(first_reply["response"]["instructions"].endswith("2026-12-09 11:59PM."))
             clock.now.return_value = datetime(2026, 12, 9, 16, tzinfo=timezone.utc)
@@ -199,13 +199,16 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             await api.send_json({"type": "response.created", "response": {"id": "r1"}})
             await api.send_json({"type": "response.done", "response": {
                 "id": "r1", "status": "completed", "output": [
-                    {"type": "function_call", "call_id": str(i), "name": name, "arguments": json.dumps(args)}
+                    {"type": "function_call", "id": f"call-{i}", "call_id": str(i), "name": name,
+                     "arguments": json.dumps(args)}
                     for i, (name, args) in enumerate(calls)]}})
             move = await answer("tools/call", {"content": [{"type": "text", "text": "true"}]})
             self.assertEqual(move, {"name": HEAD, "arguments": {"yaw": -20, "pitch": 10, "speed": 150}})
             self.assertEqual((await device.receive_json())["emotion"], "happy")
+            results = []
             for i in range(len(calls)):
                 item = (await self.events.get())["item"]
+                results.append(item["id"])
                 self.assertEqual(item["call_id"], str(i))
                 result = json.loads(item["output"])
                 if i in (2, 4):
@@ -214,7 +217,10 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                 elif i == 3:
                     self.assertEqual(result["answer"], "Rain expected.")
                     self.assertEqual(result["sources"][0]["title"], "Example forecast")
-            self.assertEqual(await self.events.get(), first_reply)
+            followup = (await self.events.get())["response"]
+            self.assertEqual(followup["instructions"], first_reply["response"]["instructions"])
+            self.assertEqual([item["id"] for item in followup["input"]],
+                             ["gesture-request", *(f"call-{i}" for i in range(len(calls))), *results])
             self.assertEqual([(await device.receive_json())["emotion"] for _ in range(2)], ["doubtful"] * 2)
 
             await api.send_json({"type": "response.created", "response": {"id": "r2"}})
@@ -252,7 +258,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                     "id": response_id, "status": "completed", "output": list(output)}})
 
             # StackChan says a line, then looks something up.
-            await reply("r1", 12, [{"type": "function_call", "call_id": "c1", "name": "search_web",
+            await reply("r1", 12, [{"type": "function_call", "id": "lookup", "call_id": "c1", "name": "search_web",
                                     "arguments": json.dumps({"query": "weather forecast for Shanghai today"})}])
             self.assertEqual(json.loads((await self.events.get())["item"]["output"])["answer"], "Rain expected.")
             self.assertEqual((await self.events.get())["type"], "response.create")
@@ -298,6 +304,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             auth = {"Authorization": "Bearer " + vision["token"]}
             await rpc_reply(init, {"protocolVersion": "2024-11-05"})
             await rpc_reply((await device.receive_json())["payload"], {"tools": [{"name": HEAD}], "nextCursor": "2"})
+            await device.send_json({"type": "listen", "state": "start", "mode": "manual"})
             await rpc_reply((await device.receive_json())["payload"], {"tools": [{"name": CAMERA}]})
             self.assertIn("take_photo", [t["name"] for t in (await self.events.get())["session"]["tools"]])
             self.assertEqual((await self.client.post(path, headers=auth)).status, 409)
@@ -305,7 +312,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             async def call_camera():
                 await api.send_json({"type": "response.created", "response": {"id": "rc"}})
                 await api.send_json({"type": "response.done", "response": {
-                    "id": "rc", "status": "completed", "output": [{"type": "function_call",
+                    "id": "rc", "status": "completed", "output": [{"type": "function_call", "id": "capture",
                     "name": "take_photo", "call_id": "cc", "arguments": "{}"}]}})
 
             async def upload(question, jpeg, headers):
@@ -333,8 +340,12 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             await call_camera()
             self.assertIn("error", json.loads((await self.events.get())["item"]["output"]))
             await self.events.get()
+            await api.send_json({"type": "response.created", "response": {"id": "camera-answer"}})
+            await api.send_json({"type": "response.done", "response": {
+                "id": "camera-answer", "status": "completed", "output": []}})
 
-            await api.send_json({"type": "input_audio_buffer.committed"})
+            await api.send_json({"type": "input_audio_buffer.committed", "item_id": "camera-request"})
+            await self.events.get()
             await call_camera()
             capture = (await device.receive_json())["payload"]
             await rpc_reply(capture, {"isError": True})
@@ -342,13 +353,75 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.events.get())["type"], "response.create")
             await device.close()
 
-    async def test_interrupt_drops_pending_audio(self):
-        await self.interrupt_during_playback(generated=False)
+    async def test_silent_nod_discards_native_audio_and_runs_the_gesture(self):
+        async with asyncio.timeout(6):
+            device = await self.client.ws_connect("/xiaozhi/ws", headers={"Authorization": "Bearer robot-secret"})
+            await device.send_json({"type": "hello", "transport": "websocket", "version": 3,
+                                    "audio_params": {"format": "opus"}, "features": {"mcp": True}})
+            await device.receive_json()
+            api = await self.connected.get()
+            await self.events.get()
+
+            async def acknowledge(result):
+                rpc = (await device.receive_json())["payload"]  # any TTS event here would fail the test
+                await device.send_json({"type": "mcp", "payload": {"id": rpc["id"], "result": result}})
+                return rpc
+
+            await acknowledge({})
+            await acknowledge({"tools": [{"name": NATIVE_GESTURES["nod"]}]})
+            tools = (await self.events.get())["session"]["tools"]
+            self.assertIn("stay_quiet", [tool["name"] for tool in tools])
+            await api.send_json({"type": "input_audio_buffer.committed", "item_id": "silent-nod-request"})
+            request = await self.events.get()
+            self.assertEqual(request["type"], "response.create")
+            self.assertNotIn("output_modalities", request["response"])
+            await api.send_json({"type": "response.created", "response": {"id": "silent-nod"}})
+            await api.send_json({"type": "response.output_audio.delta", "response_id": "silent-nod",
+                                 "item_id": "unheard", "delta": base64.b64encode(bytes(FRAME_BYTES)).decode()})
+            with self.assertRaises(TimeoutError):
+                await device.receive(timeout=0.15)
+            await api.send_json({"type": "response.done", "response": {
+                "id": "silent-nod", "status": "completed", "output": [
+                    {"id": "unheard", "type": "message", "role": "assistant"},
+                    {"id": "quiet", "type": "function_call", "call_id": "q", "name": "stay_quiet", "arguments": "{}"},
+                    {"id": "nod", "type": "function_call", "call_id": "n", "name": "express",
+                     "arguments": '{"gesture":"nod"}'},
+                ]}})
+            gesture = await acknowledge({"content": [{"type": "text", "text": '{"state":"done"}'}]})
+            self.assertEqual(gesture["params"]["name"], NATIVE_GESTURES["nod"])
+            for call_id in ("q", "n"):
+                result = (await self.events.get())["item"]
+                self.assertEqual(result["call_id"], call_id)
+                self.assertTrue(json.loads(result["output"])["success"])
+            self.assertEqual(await self.events.get(), {"type": "conversation.item.delete", "item_id": "unheard"})
+            with self.assertRaises(TimeoutError):
+                await device.receive(timeout=0.15)
+            self.assertTrue(self.events.empty())
+            await device.close()
+
+    async def test_interrupt_before_response_done_discards_buffered_audio(self):
+        async with asyncio.timeout(5):
+            device = await self.client.ws_connect("/xiaozhi/ws", headers={"Authorization": "Bearer robot-secret"})
+            await device.send_json({"type": "hello", "transport": "websocket", "version": 1,
+                                    "audio_params": {"format": "opus"}})
+            await device.receive_json()
+            api = await self.connected.get()
+            await self.events.get()
+            await api.send_json({"type": "response.created", "response": {"id": "r1"}})
+            await api.send_json({"type": "response.output_audio.delta", "response_id": "r1", "item_id": "i1",
+                                 "delta": base64.b64encode(bytes(FRAME_BYTES * 12)).decode()})
+            with self.assertRaises(TimeoutError):
+                await device.receive(timeout=0.15)
+            await device.send_json({"type": "abort"})
+            self.assertEqual(await self.events.get(), {"type": "response.cancel", "response_id": "r1"})
+            await api.send_json({"type": "response.done", "response": {"id": "r1", "status": "cancelled", "output": [
+                {"id": "i1", "type": "message", "role": "assistant"}]}})
+            self.assertEqual(await self.events.get(), {"type": "conversation.item.delete", "item_id": "i1"})
+            with self.assertRaises(TimeoutError):
+                await device.receive(timeout=0.15)
+            await device.close()
 
     async def test_interrupt_after_generation_drops_pending_audio(self):
-        await self.interrupt_during_playback(generated=True)
-
-    async def interrupt_during_playback(self, generated):
         async with asyncio.timeout(5):
             device = await self.client.ws_connect("/xiaozhi/ws", headers={
                 "Authorization": "Bearer robot-secret",
@@ -361,15 +434,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             await api.send_json({"type": "response.created", "response": {"id": "r1"}})
             await api.send_json({"type": "response.output_audio.delta", "response_id": "r1",
                                  "delta": base64.b64encode(bytes(FRAME_BYTES * 12)).decode(), "item_id": "i1"})
-            if generated:
-                await api.send_json({"type": "response.output_audio.done", "response_id": "r1", "item_id": "i1"})
-                await api.send_json({"type": "response.done", "response": {
-                    "id": "r1", "status": "completed", "output": []}})
+            await api.send_json({"type": "response.done", "response": {
+                "id": "r1", "status": "completed", "output": []}})
             self.assertEqual((await device.receive_json())["state"], "start")
             await device.receive_bytes()
             await device.send_json({"type": "abort"})
-            if not generated:
-                self.assertEqual((await self.events.get())["type"], "response.cancel")
             truncate = await self.events.get()
             self.assertEqual(truncate["item_id"], "i1")
             # Only audio the device could have played counts, not the frames queued ahead.
@@ -379,82 +448,10 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                 sent += 1
             self.assertEqual(message.json()["state"], "stop")
             self.assertLess(sent, 12)
-            if not generated:
-                await api.send_json({"type": "response.output_audio.done", "response_id": "r1", "item_id": "i1"})
-                await api.send_json({"type": "response.done", "response": {
-                    "id": "r1", "status": "cancelled", "output": []}})
             await device.send_json({"type": "listen", "state": "start"})
             await device.send_json({"type": "listen", "state": "stop"})
             self.assertEqual((await self.events.get())["type"], "input_audio_buffer.append")
             await device.close()
-
-
-class TurnTest(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.api = mock.MagicMock(send_json=mock.AsyncMock())
-        self.device = Device(None, {"version": 3}, "http://bridge/vision")
-        self.device.local_now = mock.Mock(return_value=datetime(2026, 12, 9, 16, tzinfo=timezone.utc))
-        self.conversation = Conversation(self.device, self.api, mock.Mock(**{"instructions.return_value": "Persona."}), "marin")
-        self.create = {"type": "response.create", "response": {
-            "instructions": "Persona.\n\nThe current local date and time is 2026-12-09 4:00PM."}}
-
-    async def send(self, kind, **fields):
-        event = json.dumps({"type": kind, **fields})
-        self.api.__aiter__.return_value = [WSMessage(WSMsgType.TEXT, event, None)]
-        await self.conversation.read_api()
-
-    async def test_wake_word_is_answered_as_the_first_line(self):
-        async def woken():
-            yield "wake", "Hi, Stack Chan"
-
-        self.device.events = woken
-        self.device.send = mock.AsyncMock()
-        await self.conversation.read_device()
-        self.assertEqual(self.api.send_json.await_args_list, [
-            mock.call({"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [
-                {"type": "input_text", "text": "Hi, Stack Chan"}]}}),
-            mock.call(self.create)])
-        self.device.send.assert_awaited_once_with("tts", state="start")
-        self.assertTrue(self.device.turn_busy())
-
-    async def test_interrupt_before_response_is_created(self):
-        await self.send("input_audio_buffer.committed")
-        self.api.send_json.assert_awaited_once_with(self.create)
-        await self.conversation.interrupt()
-        await self.send("response.created", response={"id": "old"})
-        self.api.send_json.assert_awaited_with({"type": "response.cancel", "response_id": "old"})
-        await self.send("response.output_audio.delta", response_id="old", item_id="audio", delta="AAAA")
-        await self.send("response.done", response={"id": "old", "status": "cancelled", "output": []})
-        self.assertTrue(self.conversation.audio.empty())
-        self.assertFalse(self.device.turn_busy())
-        self.device.local_now.return_value = self.device.local_now.return_value.replace(minute=1)
-        await self.send("input_audio_buffer.committed")
-        self.assertTrue(self.api.send_json.await_args.args[0]["response"]["instructions"].endswith("4:01PM."))
-        await self.send("response.created", response={"id": "next"})
-        await self.send("response.output_audio.delta", response_id="next", item_id="new-audio", delta="AAAA")
-        self.assertEqual(self.conversation.audio.get_nowait(), ("new-audio", bytes(3), False))
-
-    async def test_old_response_cannot_release_a_new_turn(self):
-        for committed_first in (True, False):
-            self.api.send_json.reset_mock()
-            await self.send("response.created", response={"id": "old"})
-            await self.send("input_audio_buffer.speech_started")
-            if committed_first:
-                await self.send("input_audio_buffer.committed")
-            old = {"id": "old", "status": "completed", "output": []}
-            await self.send("response.done", response=old)
-            self.conversation.audio.get_nowait()  # the old reply's stop has reached the player
-            self.assertTrue(self.device.turn_busy())
-            if not committed_first:
-                self.api.send_json.assert_not_awaited()
-                await self.send("input_audio_buffer.committed")
-            self.api.send_json.assert_awaited_once_with(self.create)
-            await self.send("response.created", response={"id": "new"})
-            await self.send("response.done", response=old)
-            self.assertTrue(self.device.turn_busy())
-            await self.send("response.done", response={"id": "new", "status": "completed", "output": []})
-            self.conversation.audio.get_nowait()
-            self.assertFalse(self.device.turn_busy())
 
 
 class PacingTest(unittest.IsolatedAsyncioTestCase):

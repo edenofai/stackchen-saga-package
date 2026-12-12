@@ -161,10 +161,10 @@ class PromptsTest(unittest.TestCase):
 
     def test_reload_keeps_a_deleted_prompt(self):
         prompts = make_prompts(self)
-        prompts.file("system/spoken").unlink()
+        prompts.file("personality").unlink()
         with self.assertLogs(level="WARNING"):
             prompts.reload()
-        self.assertTrue(prompts["system/spoken"])
+        self.assertTrue(prompts["personality"])
 
     def test_hand_edits_meet_the_same_checks(self):
         prompts = make_prompts(self)

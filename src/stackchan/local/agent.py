@@ -55,7 +55,7 @@ class Photo(AgentMiddleware):
 
 def build(model, toolbox, photo, system_prompt, memory, summary):
     # Building is ~1 ms, so each turn gets an agent with whatever tools the robot has reported.
-    return create_agent(model, toolbox.langchain_tools(), system_prompt=system_prompt,
+    return create_agent(model, toolbox.langchain_tools(spoken=True), system_prompt=system_prompt,
                         middleware=[photo, summary], checkpointer=memory)
 
 

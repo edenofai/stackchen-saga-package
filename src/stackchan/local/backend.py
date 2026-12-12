@@ -6,7 +6,7 @@ import logging
 import time
 
 from aiohttp import ClientError
-from langchain_core.messages import AIMessageChunk, HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from openai import APIError
 
@@ -22,7 +22,7 @@ from .speech import model_name
 from .vad import RATE, Endpointer
 
 
-STEPS = 12  # agent graph steps per reply: about five model calls with tool rounds between them
+STEPS = 24  # cap on agent graph steps per reply, including tool and middleware steps
 # The firmware sleeps once it has been idle this many seconds with no session open. A robot away this long has
 # (on battery) slept, and its next connection, from a tap or the wake word, starts a new, blank conversation.
 SLEEP = 300
@@ -140,7 +140,7 @@ class Conversation:
         lookup = backend.current_search() if enabled.search_web else None
         self.toolbox = Toolbox(device, backend.prompts, lookup, enabled=enabled)
         self.photo = agent.Photo(self.toolbox.ctx)
-        self.system = self.toolbox.instructions(spoken=True)
+        self.system = self.toolbox.instructions()
         self.summary = agent.summarizer(self.chat, backend.prompts["local/memory-summary"])
         # A conversation lasts until the robot sleeps, so it survives reconnects and bridge restarts. One message's
         # tool calls run together, though movements and the photo take turns, in order, in the Toolbox.
@@ -193,8 +193,6 @@ class Conversation:
                 if not text:
                     return
                 logging.info("Heard (%s, ASR %.2fs): %s", language or "?", time.perf_counter() - heard_at, text)
-            await self.device.send("stt", text=text)
-            await self.device.start_speaking()
             self.toolbox.begin_turn()
             voiced = asyncio.Queue()
             thinking = asyncio.create_task(self.think(text, language, voiced))
@@ -228,7 +226,7 @@ class Conversation:
                 self.reply = None
 
     async def think(self, text, language, voiced):
-        """Stream the agent's reply, voicing each sentence as soon as it is complete."""
+        """Voice replies once their tool calls have been resolved by the model."""
         speech, lines = self.backend.speech, asyncio.Queue()
 
         async def voice():  # in its own task: LangGraph only starts a tool step once the stream is read again
@@ -236,24 +234,37 @@ class Conversation:
                 pcm, cues = await speech.synthesize(sentence, language, mouth_cues=self.device.visemes)
                 await voiced.put((sentence, pcm, cues))
 
-        def say(sentences):
-            for sentence in sentences:
+        async def start_voice():
+            if not self.device.speaking:
+                await self.device.send("stt", text=text)
+                await self.device.start_speaking()
+
+        def say(reply):
+            sentences = Sentences()
+            for sentence in sentences.feed(reply) + sentences.flush():
                 lines.put_nowait(sentence)
 
         voicer = asyncio.create_task(voice())
         try:
-            sentences, message = Sentences(), None
+            quiet = False
             heard = HumanMessage(stamped(text, self.device.local_now()))
-            async for chunk, meta in self.agent().astream({"messages": [heard]}, self.config, stream_mode="messages"):
-                if meta.get("langgraph_node") != "model" or not isinstance(chunk, AIMessageChunk):
+            async for mode, update in self.agent().astream({"messages": [heard]}, self.config,
+                                                            stream_mode=["messages", "updates"]):
+                # Keep the model stream, but read whole messages so speech cannot escape before stay_quiet arrives.
+                if mode != "updates":
                     continue
-                if chunk.id != message:  # a new model call after tools: finish the previous one's words
-                    say(sentences.flush())
-                    message = chunk.id
-                say(sentences.feed(chunk.text))
-                if chunk.tool_call_chunks:  # words before a tool call are complete: say them while it runs
-                    say(sentences.flush())
-            say(sentences.flush())
+                if "model" in update:
+                    reply = update["model"]["messages"][-1]
+                    names = {call.get("name") for call in [*reply.tool_calls, *reply.invalid_tool_calls]}
+                    quiet = quiet or "stay_quiet" in names  # Tool follow-ups are part of the same turn.
+                    if not quiet and "speak" not in names and (reply.text or reply.tool_calls):
+                        await start_voice()
+                        say(reply.text)
+                if not quiet and "tools" in update:
+                    for result in update["tools"]["messages"]:
+                        if result.name == "speak" and result.status != "error":
+                            await start_voice()
+                            say(result.text)
             lines.put_nowait(None)
             await voicer
         finally:

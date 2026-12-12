@@ -4,6 +4,8 @@ import asyncio
 import base64
 import json
 import logging
+from collections import deque
+from uuid import uuid4
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType
 
@@ -111,18 +113,22 @@ class Conversation:
         self.system = toolbox.instructions()
         self.response_id = None
         self.user_speaking = False
+        self.turn_item = None
         self.turn_time = None
-        self.pending_turn_time = None  # set while a reply waits to be requested: the time of the turn it answers
+        self.turns = deque()
+        self.followup_pending = False
+        self.reply_context = []
         self.reply_in_flight = False
         self.interrupted = False  # applies to the one requested response, including before its ID arrives
-        # Reply audio, played by its own task so that the API is read, and calls run, while StackChan talks.
-        # Entries are (item_id, pcm, end), and an item_id of None ends the speech.
+        self.buffered_audio = {}  # PCM by item ID until the response's tool choices are known
+        # Complete audio items are played independently while tools run. A None ID ends speech.
         self.audio = asyncio.Queue()
         self.item_id = None  # the audio item playing
         self.item_start = 0  # samples of this speech sent before that item
         self.calls = []  # the tasks running a response's tool calls, for an abort to cancel
-        device.turn_busy = lambda: (self.user_speaking or self.pending_turn_time is not None or self.reply_in_flight
-                                    or self.item_id is not None or not self.audio.empty())
+        device.turn_busy = lambda: (self.user_speaking or bool(self.turns) or self.followup_pending
+                                    or self.reply_in_flight or self.item_id is not None
+                                    or not self.audio.empty())
 
     async def configure(self):
         pcm = {"type": "audio/pcm", "rate": RATE}
@@ -150,8 +156,13 @@ class Conversation:
         for task in self.calls:
             task.cancel()
         # Generation can finish well before paced playback. Drop everything still waiting to be spoken.
+        self.buffered_audio.clear()
+        queued = []
         while not self.audio.empty():
-            self.audio.get_nowait()
+            queued_id, _ = self.audio.get_nowait()
+            if queued_id is not None:
+                queued.append(queued_id)
+        self.reply_context[:] = [item for item in self.reply_context if item not in queued]
         item_id, self.item_id = self.item_id, None
         heard = max(0, self.device.played_samples() - self.item_start) if item_id and self.device.speaking else 0
         await self.device.stop()
@@ -160,6 +171,8 @@ class Conversation:
         if item_id:
             await self.api.send_json({"type": "conversation.item.truncate", "item_id": item_id, "content_index": 0,
                                       "audio_end_ms": heard * 1000 // RATE})
+        for queued_id in queued:
+            await self.delete_item(queued_id)
 
     async def read_device(self):
         async for kind, data in self.device.events():
@@ -174,37 +187,42 @@ class Conversation:
 
     async def greet(self, words):
         """Answer the wake word, which the robot recognized itself, as the user's first line."""
-        await self.api.send_json({"type": "conversation.item.create", "item": {
-            "type": "message", "role": "user", "content": [{"type": "input_text", "text": words}]}})
-        self.pending_turn_time = self.device.local_now()
-        self.toolbox.begin_turn()
+        heard_at = self.device.local_now()
+        item_id = await self.create_item(type="message", role="user", content=[{"type": "input_text", "text": words}])
+        self.turns.append((item_id, heard_at))
         await self.reply_if_ready()
-        if self.reply_in_flight:  # the robot's wait after "tts start" passes while the greeting is generated
-            await self.device.start_speaking()
+
+    async def create_item(self, **item):
+        item_id = uuid4().hex
+        await self.api.send_json({"type": "conversation.item.create", "item": {"id": item_id, **item}})
+        return item_id
+
+    async def delete_item(self, item_id):
+        if item_id in self.reply_context:
+            self.reply_context.remove(item_id)
+        await self.api.send_json({"type": "conversation.item.delete", "item_id": item_id})
 
     async def play(self):
         """Play reply audio in order. StackChan keeps speaking through a reply's calls into the reply to them."""
         while True:
-            item_id, pcm, end = await self.audio.get()
+            item_id, pcm = await self.audio.get()
             if item_id is None:
                 self.item_id = None
                 await self.device.stop()
                 continue
-            if item_id != self.item_id:  # a new item: the answer to a lookup clears its face
-                self.item_id = item_id
-                self.item_start = self.device.sent_samples if self.device.speaking else 0
-                await self.toolbox.speaking()
-                if self.item_id != item_id:  # interrupted while sending the expression
-                    continue
-            await self.device.play(pcm, flush=end)
-            if end:
-                self.item_id = None  # all sent, so there is nothing left to truncate
+            self.item_id = item_id
+            self.item_start = self.device.sent_samples if self.device.speaking else 0
+            await self.toolbox.speaking()  # the answer to a lookup clears its face
+            if self.item_id != item_id:  # interrupted while sending the expression
+                continue
+            await self.device.play(pcm, flush=True)
+            self.item_id = None  # all sent, so there is nothing left to truncate
 
     async def call_tools(self, calls):
         """Run a response's calls together and send their results in order.
 
-        Return whether the results need a reply. Movements and the photo take turns, in order, in the Toolbox,
-        and an abort cancels the calls still running."""
+        Movements and the photo take turns, in order, in the Toolbox,
+        and an abort cancels the calls still running. Return whether the turn continued."""
         self.calls = [asyncio.create_task(self.toolbox.call(call["name"], call["arguments"])) for call in calls]
         await asyncio.gather(*self.calls, return_exceptions=True)  # each task's outcome is read below
         for call, task in zip(calls, self.calls):
@@ -212,22 +230,71 @@ class Conversation:
             if image and self.interrupted:  # the user aborted once the photo was taken
                 result = {"error": "Interrupted by the user"}
             elif image:
-                await self.api.send_json({"type": "conversation.item.create", "item": {
-                    "type": "message", "role": "user", "content": [{"type": "input_image", "image_url": image}]}})
+                item_id = await self.create_item(type="message", role="user",
+                                                 content=[{"type": "input_image", "image_url": image}])
+                self.reply_context.append(item_id)
                 logging.info("Forwarded requested camera photo to Realtime")
-            await self.api.send_json({"type": "conversation.item.create", "item": {
-                "type": "function_call_output", "call_id": call["call_id"],
-                "output": json.dumps(result, ensure_ascii=False)}})
+            item_id = await self.create_item(type="function_call_output", call_id=call["call_id"],
+                                             output=json.dumps(result, ensure_ascii=False))
+            self.reply_context.append(item_id)
         self.calls.clear()
         return not self.interrupted
 
     async def reply_if_ready(self):
-        # A committed turn can arrive while the previous response is still finishing.
-        if self.pending_turn_time is not None and not self.user_speaking and not self.reply_in_flight:
-            self.turn_time, self.pending_turn_time = self.pending_turn_time, None
-            self.reply_in_flight = True
-            await self.api.send_json({"type": "response.create", "response": {
-                "instructions": with_local_time(self.system, self.turn_time)}})
+        if self.user_speaking or self.reply_in_flight:
+            return
+        if self.followup_pending:
+            self.followup_pending = False
+        elif self.turns:
+            self.turn_item, self.turn_time = self.turns.popleft()
+            self.reply_context.append(self.turn_item)
+            self.toolbox.begin_turn()
+        else:
+            return
+        self.reply_in_flight = True
+        # Server VAD adds audio to history before the bridge sees the commit event.
+        await self.api.send_json({"type": "response.create", "response": {
+            "instructions": with_local_time(self.system, self.turn_time or self.device.local_now()),
+            "input": [{"type": "item_reference", "id": item_id} for item_id in self.reply_context],
+        }})
+
+    async def finish_response(self, response):
+        self.response_id = None
+        if response["status"] == "failed":
+            raise RuntimeError(f"Response failed: {response.get('status_details')}")
+        pcm, self.buffered_audio = self.buffered_audio, {}
+        calls = [item for item in response["output"] if item["type"] == "function_call"]
+        completed = response["status"] == "completed" and not self.interrupted
+        quiet = any(call["name"] == "stay_quiet" for call in calls)
+        dismiss = completed and quiet and len(calls) == 1 and self.turn_item is not None
+        discarded = [self.turn_item] if dismiss else []
+        self.turn_item = None
+        for item in response["output"]:
+            if item["type"] == "message" and item.get("role") == "assistant":
+                if completed and not quiet and item["id"] in pcm:
+                    self.reply_context.append(item["id"])
+                else:
+                    discarded.append(item["id"])
+            elif item["type"] == "function_call":
+                if completed and not dismiss:
+                    self.reply_context.append(item["id"])
+                else:
+                    discarded.append(item["id"])
+        if completed and not quiet:
+            for item_id, audio in pcm.items():
+                self.audio.put_nowait((item_id, bytes(audio)))
+        tools_finished = False
+        if completed and calls and not dismiss:
+            tools_finished = await self.call_tools(calls)
+        for item_id in discarded:
+            await self.delete_item(item_id)
+        if not self.interrupted:
+            needs_reply = not pcm or any(call["name"] in ("search_web", "take_photo") for call in calls)
+            self.followup_pending = tools_finished and not quiet and needs_reply
+            if not self.followup_pending:
+                self.audio.put_nowait((None, b""))
+        self.reply_in_flight = self.interrupted = False
+        await self.reply_if_ready()
 
     async def read_api(self):
         async for msg in self.api:
@@ -240,37 +307,25 @@ class Conversation:
                 self.device.note_activity()
             elif kind == "input_audio_buffer.committed":
                 self.user_speaking = False
-                self.pending_turn_time = self.device.local_now()
+                self.turns.append((event["item_id"], self.device.local_now()))
                 self.device.note_activity()
-                self.toolbox.begin_turn()
                 await self.reply_if_ready()
             elif kind == "response.created":
                 self.response_id = event["response"]["id"]
                 self.reply_in_flight = True
                 if self.interrupted:
                     await self.api.send_json({"type": "response.cancel", "response_id": self.response_id})
-            elif kind in ("response.output_audio.delta", "response.output_audio.done"):
+            elif kind == "response.output_audio.delta":
                 if not self.interrupted and event["response_id"] == self.response_id:
-                    self.audio.put_nowait((event["item_id"], base64.b64decode(event.get("delta", "")),
-                                           kind.endswith(".done")))
+                    self.buffered_audio.setdefault(event["item_id"], bytearray()).extend(base64.b64decode(event["delta"]))
             elif kind == "response.done":
                 response = event["response"]
-                if response["id"] != self.response_id:
-                    continue
-                if response["status"] == "failed":
-                    raise RuntimeError(f"Response failed: {response.get('status_details')}")
-                calls = [item for item in response["output"] if item["type"] == "function_call"]
-                followup = False
-                if calls and response["status"] == "completed" and not self.interrupted:
-                    followup = await self.call_tools(calls)
-                self.response_id = None
-                self.reply_in_flight = False
-                if followup:
-                    self.pending_turn_time = self.pending_turn_time or self.turn_time or self.device.local_now()
-                elif not self.interrupted:
-                    self.audio.put_nowait((None, b"", False))
-                self.interrupted = False
-                await self.reply_if_ready()
+                if response["id"] == self.response_id:
+                    await self.finish_response(response)
+            elif kind == "conversation.item.deleted":
+                item_id = event["item_id"]
+                if item_id in self.reply_context:
+                    self.reply_context.remove(item_id)
             elif kind == "error":
                 error = event["error"]
                 if error.get("code") != "response_cancel_not_active":

@@ -30,7 +30,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             goodbye=False,
             camera=SimpleNamespace(take_photo=AsyncMock(return_value=b"jpeg-bytes")),
         )
-        self.prompts = {"personality": "Test persona.", "system/spoken": "Speak plainly."}
+        self.prompts = {"personality": "Test persona."}
         self.search = AsyncMock(return_value={"answer": "Sunny.", "sources": []})
 
     async def test_expression_choices_follow_the_toggles_independently(self):
@@ -88,9 +88,9 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         enabled = Tools(search_web=False, take_photo=False, end_conversation=False)
         toolbox = Toolbox(self.device, self.prompts, self.search, enabled=enabled)
         names = [tool.name for tool in toolbox.langchain_tools()]
-        self.assertEqual(names, ["express", "turn_head"])
+        self.assertEqual(names, ["express", "turn_head", "stay_quiet"])
 
-        self.assertEqual(toolbox.instructions(spoken=True), "Test persona.\n\nSpeak plainly.")
+        self.assertEqual(toolbox.instructions(), "Test persona.")
 
         for name, args in (("search_web", '{"query":"hi"}'), ("take_photo", "{}"), ("end_conversation", "{}")):
             result, _ = await toolbox.call(name, args)
@@ -153,11 +153,12 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
     def test_registry_settings_match_settings_model(self):
         self.assertEqual({entry.setting for entry in REGISTRY}, set(Tools.model_fields) - {"show_emotion", "gestures"})
 
-    def test_all_tools_disabled_produces_empty_toolset(self):
+    def test_all_optional_tools_disabled_keeps_stay_quiet(self):
         disabled = Tools(**dict.fromkeys(Tools.model_fields, False))
         toolbox = Toolbox(self.device, self.prompts, self.search, enabled=disabled)
-        self.assertEqual(toolbox.langchain_tools(), [])
-        self.assertEqual(tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=disabled), [])
+        self.assertEqual([tool.name for tool in toolbox.langchain_tools()], ["stay_quiet"])
+        self.assertEqual([tool["name"] for tool in tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=disabled)],
+                         ["stay_quiet"])
 
     async def test_failed_take_photo_clears_previous_turns_photo(self):
         toolbox = Toolbox(self.device, self.prompts, self.search)

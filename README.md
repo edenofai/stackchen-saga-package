@@ -96,6 +96,8 @@ uv run --locked --env-file .env stackchan --realtime
 
 ### Chapter 4. Try a scene
 
+While listening automatically, StackChan passes on speech addressed to other people and keeps listening. Address it by name when the addressee is unclear. Follow-up answers can be as short as “Shanghai” after it asks which city. StackChan can also answer with a silent nod.
+
 | Say | What happens |
 | --- | --- |
 | “Hi, StackChan.” | StackChan wakes up and greets you back, then listens. Tapping the screen wakes it without a greeting, ready for your question. |
@@ -120,7 +122,7 @@ The bridge serves a console that shows how StackChan is doing and edits its prom
 
   ![StackChan Home showing example robot status, bridge configuration, and log entries.](docs/screenshots/console-home.webp)
 
-- **Prompts** lets you edit **Personality** and **Low battery** for both modes and **Spoken replies** and **Memory summary** for Local mode. You can also edit their Markdown files in `prompts/`. Low-battery edits apply to the next reminder. Other edits apply from the next conversation. Under **Review**, select **Full system prompt** to open the read-only **System Prompt and Tools** preview. Select **Local** or **Realtime** and toggle **With web search** to inspect each setup. Tool instructions live in code. The bridge checks prompt files at startup and keeps the last valid text if an edit breaks a prompt while it’s running.
+- **Prompts** lets you edit **Personality** and **Low battery** for both modes and **Memory summary** for Local mode. You can also edit their Markdown files in `prompts/`. Low-battery edits apply to the next reminder. Other edits apply from the next conversation. Under **Review**, select **Full system prompt** to open the read-only **System Prompt and Tools** preview. Select **Local** or **Realtime** and toggle **With web search** to inspect each setup. Tool instructions live in code. The bridge checks prompt files at startup and keeps the last valid text if an edit breaks a prompt while it’s running.
 
   ![StackChan console with the Personality editor open and the Full system prompt option under Review.](docs/screenshots/console-prompts.webp)
 
@@ -136,6 +138,12 @@ Run the bridge tests on an Apple Silicon Mac without a robot, models, or API cre
 
 ```sh
 uv run --locked python -m unittest discover -s tests -v
+```
+
+On macOS, start the configured Local model server, then use `say` and `ffmpeg` to test `stay_quiet()` and `speak()` with generated speech clips and a simulated robot.
+
+```sh
+uv run --locked --env-file .env python tools/test_spoken_turns.py
 ```
 
 Run the host tests after changing firmware. [Firmware test instructions](firmware/README.md#run-the-firmware-tests)

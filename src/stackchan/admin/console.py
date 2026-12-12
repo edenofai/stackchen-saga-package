@@ -8,7 +8,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .. import llm
-from ..prompts import REGISTRY, system_prompt
+from ..prompts import REGISTRY
 from ..settings import Conflict, Invalid, SettingsFile, schema, settings, validate
 from ..status import Log, row
 from ..tools import ALL_DEVICE_TOOLS, tool_specs
@@ -108,8 +108,8 @@ class Admin:
         self.prompts.reload()
         return web.json_response({
             "backend": backend, "search": search,
-            "system": system_prompt(self.prompts, spoken=backend == "local"),
-            "tools": tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools),
+            "system": self.prompts["personality"],
+            "tools": tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools, spoken=backend == "local"),
         })
 
     async def read_settings(self, request):

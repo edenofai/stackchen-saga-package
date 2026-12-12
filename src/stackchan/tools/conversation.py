@@ -1,4 +1,4 @@
-"""Conversation lifecycle tool: signals the bridge to close the session after goodbye."""
+"""End the conversation after StackChan says goodbye."""
 
 from langchain_core.tools import BaseTool, tool
 

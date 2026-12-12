@@ -119,7 +119,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         status, body, _ = await self.api("GET", "/admin/api/prompts")
         self.assertEqual(status, 200)
         catalog = {entry["name"]: entry for entry in body["prompts"]}
-        self.assertEqual(list(catalog), ["personality", "system/spoken", "local/memory-summary", "system/low-battery"])
+        self.assertEqual(list(catalog), ["personality", "local/memory-summary", "system/low-battery"])
         personality = catalog["personality"]
         self.assertEqual((personality["text"], personality["file"]), ("Test prompt", "personality.md"))
 
@@ -145,9 +145,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             status, local, _ = await self.api("GET", "/admin/api/preview?backend=local")
         self.assertEqual(status, 200)
         self.assertTrue(local["search"])
-        self.assertEqual(local["system"], "\n\n".join([self.prompts["personality"], self.prompts["system/spoken"]]))
+        self.assertEqual(local["system"], self.prompts["personality"])
         self.assertEqual([tool["name"] for tool in local["tools"]],
-                         ["express", "end_conversation", "search_web", "turn_head", "take_photo"])
+                         ["express", "end_conversation", "search_web", "turn_head", "take_photo", "speak", "stay_quiet"])
         self.assertTrue(all(tool["description"].strip() for tool in local["tools"]))
         _, local_quiet, _ = await self.api("GET", "/admin/api/preview?backend=local&search=0")
         self.assertEqual(local_quiet["system"], local["system"])
@@ -156,7 +156,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         _, realtime, _ = await self.api("GET", "/admin/api/preview?backend=realtime")
         self.assertTrue(realtime["search"])
         self.assertEqual(realtime["system"], self.prompts["personality"])
-        self.assertEqual(realtime["tools"], local["tools"])
+        self.assertEqual(realtime["tools"], [tool for tool in local["tools"] if tool["name"] != "speak"])
         _, quiet, _ = await self.api("GET", "/admin/api/preview?backend=realtime&search=0")
         self.assertNotIn("search_web", [tool["name"] for tool in quiet["tools"]])
         self.assertEqual((await self.api("GET", "/admin/api/preview?backend=other"))[0], 400)
@@ -225,7 +225,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         status, preview, _ = await self.api("GET", "/admin/api/preview?backend=local")
         self.assertEqual(status, 200)
         self.assertEqual([tool["name"] for tool in preview["tools"]],
-                         ["express", "end_conversation", "search_web", "turn_head"])
+                         ["express", "end_conversation", "search_web", "turn_head", "speak", "stay_quiet"])
         expression = preview["tools"][0]["parameters"]["properties"]
         self.assertEqual(set(expression), {"emotion"})
         self.assertIn("happy", expression["emotion"]["enum"])
@@ -233,7 +233,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         after["data"]["tools"].update(gestures=True, show_emotion=False, look=False)
         self.assertEqual((await self.api("PUT", path, {"data": after["data"]}, tag))[0], 200)
         _, preview, _ = await self.api("GET", "/admin/api/preview?backend=realtime")
-        self.assertEqual([tool["name"] for tool in preview["tools"]], ["express", "end_conversation", "search_web"])
+        self.assertEqual([tool["name"] for tool in preview["tools"]],
+                         ["express", "end_conversation", "search_web", "stay_quiet"])
         expression = preview["tools"][0]["parameters"]["properties"]
         self.assertEqual(set(expression), {"gesture"})
         self.assertEqual(expression["gesture"]["enum"], ["nod", "shake_head"])
