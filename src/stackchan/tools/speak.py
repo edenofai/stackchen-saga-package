@@ -16,8 +16,5 @@ class SpeakArgs(ToolArgs):
 
 @tool("speak", args_schema=SpeakArgs)
 def speak(text: str) -> str:
-    """
-    Use this to say these words aloud as your reply
-    to a direct address or a conversational follow-up.
-    """
+    """Use this to say these words aloud"""
     return text
