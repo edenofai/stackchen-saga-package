@@ -1,5 +1,6 @@
 """OpenAI Realtime backend for StackChan."""
 
-from .backend import Conversation, Realtime
+from .backend import Realtime
+from .conversation import Conversation
 
 __all__ = ["Conversation", "Realtime"]

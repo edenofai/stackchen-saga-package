@@ -17,12 +17,12 @@ from ..settings import settings
 from ..status import row
 from ..tools import Toolbox
 from . import agent, search
-from .sentences import Sentences
+from .sentences import split
 from .speech import model_name
 from .vad import RATE, Endpointer
 
 
-STEPS = 24  # cap on agent graph steps per reply, including tool and middleware steps
+STEPS = 24  # agent graph steps per reply: about eight model calls, each after a summary check, with tool rounds
 # The firmware sleeps once it has been idle this many seconds with no session open. A robot away this long has
 # (on battery) slept, and its next connection, from a tap or the wake word, starts a new, blank conversation.
 SLEEP = 300
@@ -138,9 +138,9 @@ class Conversation:
         backend.prompts.reload()  # prompts edited since the last conversation apply from this one
         enabled = settings.tools
         lookup = backend.current_search() if enabled.search_web else None
-        self.toolbox = Toolbox(device, backend.prompts, lookup, enabled=enabled)
+        self.toolbox = Toolbox(device, lookup, enabled=enabled)
         self.photo = agent.Photo(self.toolbox.ctx)
-        self.system = self.toolbox.instructions()
+        self.system = backend.prompts["personality"]
         self.summary = agent.summarizer(self.chat, backend.prompts["local/memory-summary"])
         # A conversation lasts until the robot sleeps, so it survives reconnects and bridge restarts. One message's
         # tool calls run together, though movements and the photo take turns, in order, in the Toolbox.
@@ -226,7 +226,8 @@ class Conversation:
                 self.reply = None
 
     async def think(self, text, language, voiced):
-        """Voice replies once their tool calls have been resolved by the model."""
+        """Run the agent for one turn, voicing each finished model message or, in its place, its speak() text.
+        Once a message calls stay_quiet, nothing more is voiced this turn."""
         speech, lines = self.backend.speech, asyncio.Queue()
 
         async def voice():  # in its own task: LangGraph only starts a tool step once the stream is read again
@@ -234,37 +235,35 @@ class Conversation:
                 pcm, cues = await speech.synthesize(sentence, language, mouth_cues=self.device.visemes)
                 await voiced.put((sentence, pcm, cues))
 
-        async def start_voice():
-            if not self.device.speaking:
+        async def say(words):
+            if not self.device.speaking:  # the turn isn't silent: show what was heard, and start the reply
                 await self.device.send("stt", text=text)
                 await self.device.start_speaking()
-
-        def say(reply):
-            sentences = Sentences()
-            for sentence in sentences.feed(reply) + sentences.flush():
+            for sentence in split(words):
                 lines.put_nowait(sentence)
 
         voicer = asyncio.create_task(voice())
         try:
             quiet = False
             heard = HumanMessage(stamped(text, self.device.local_now()))
+            # Subscribing to "messages" keeps the model requests streamed. Only whole messages from "updates" are
+            # read, so no speech can start before a stay_quiet call arrives.
             async for mode, update in self.agent().astream({"messages": [heard]}, self.config,
                                                             stream_mode=["messages", "updates"]):
-                # Keep the model stream, but read whole messages so speech cannot escape before stay_quiet arrives.
                 if mode != "updates":
                     continue
                 if "model" in update:
                     reply = update["model"]["messages"][-1]
+                    # A malformed call still shows what the model meant: silence, or speak() in place of its text.
                     names = {call.get("name") for call in [*reply.tool_calls, *reply.invalid_tool_calls]}
-                    quiet = quiet or "stay_quiet" in names  # Tool follow-ups are part of the same turn.
+                    quiet = quiet or "stay_quiet" in names  # it silences the turn's tool follow-ups too
+                    # A message with only tool calls starts the reply as well, showing what was heard while they run.
                     if not quiet and "speak" not in names and (reply.text or reply.tool_calls):
-                        await start_voice()
-                        say(reply.text)
+                        await say(reply.text)
                 if not quiet and "tools" in update:
                     for result in update["tools"]["messages"]:
                         if result.name == "speak" and result.status != "error":
-                            await start_voice()
-                            say(result.text)
+                            await say(result.text)
             lines.put_nowait(None)
             await voicer
         finally:

@@ -1,4 +1,4 @@
-"""Turn a streamed reply into speakable sentences."""
+"""Turn a reply into speakable sentences."""
 
 import re
 
@@ -11,24 +11,14 @@ DEGREES = re.compile(r"\s*°\s*([CF]?)(?![A-Za-z])")
 HAN = re.compile(r"[㐀-鿿豈-﫿]")  # CJK ideographs, including compatibility forms
 
 
-class Sentences:
-    """Re-chunk streamed text so each sentence can be voiced before the reply ends."""
-
-    def __init__(self):
-        self.buffer = ""
-
-    def feed(self, text):
-        """Add streamed text; return the sentences it completed."""
-        self.buffer += text
-        done = []
-        while match := SENTENCE.search(self.buffer):
-            done.append(self.buffer[:match.end()])
-            self.buffer = self.buffer[match.end():]
-        return [line for line in map(speakable, done) if line]
-
-    def flush(self):
-        line, self.buffer = speakable(self.buffer), ""
-        return [line] if line else []
+def split(text):
+    """The sentences of text, each ready to be synthesized and voiced while the next one is."""
+    pieces, start = [], 0
+    for match in SENTENCE.finditer(text):
+        pieces.append(text[start:match.end()])
+        start = match.end()
+    pieces.append(text[start:])
+    return [line for line in map(speakable, pieces) if line]
 
 
 def speakable(text):

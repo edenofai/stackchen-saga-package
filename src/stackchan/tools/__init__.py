@@ -29,6 +29,9 @@ REGISTRY: tuple[ToolEntry, ...] = (
     ToolEntry("take_photo", make_take_photo, device_tool=CAMERA),
 )
 
+# Tools whose results the model must still answer, even when it spoke before calling them.
+ANSWERED_TOOLS: frozenset[str] = frozenset({"search_web", "take_photo"})
+
 # What a fully equipped robot reports; the Admin preview has no connected robot to ask.
 ALL_DEVICE_TOOLS: frozenset[str] = frozenset(
     entry.device_tool for entry in REGISTRY if entry.device_tool is not None
@@ -55,6 +58,7 @@ def _build_tools(
         for entry in REGISTRY
         if _is_active(entry, search=search, device_tools=device_tools, enabled=enabled)
     )
+    # Turn-taking isn't a setting, so stay_quiet is always offered. Realtime speaks natively; only Local needs speak().
     if spoken:
         tools.append(speak)
     tools.append(stay_quiet)
@@ -75,12 +79,10 @@ class Toolbox:
     def __init__(
         self,
         device: Any,
-        prompts: Any,
         search: Callable[[str], Awaitable[dict]] | None = None,
         enabled: Tools | None = None,
     ) -> None:
         self.ctx = ToolContext(device, search)
-        self.prompts = prompts
         self.enabled = enabled or Tools()
 
     def begin_turn(self) -> None:
@@ -88,9 +90,6 @@ class Toolbox:
 
     async def speaking(self) -> None:
         await self.ctx.speaking()
-
-    def instructions(self) -> str:
-        return self.prompts["personality"]
 
     def langchain_tools(self, *, spoken: bool = False) -> list[BaseTool]:
         """Active LangChain tools for this session: enabled in settings and supported by the connected robot."""
@@ -129,6 +128,7 @@ class Toolbox:
 
 __all__ = [
     "ALL_DEVICE_TOOLS",
+    "ANSWERED_TOOLS",
     "HEAD",
     "HeadController",
     "NATIVE_GESTURES",

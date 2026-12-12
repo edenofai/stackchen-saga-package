@@ -96,7 +96,7 @@ uv run --locked --env-file .env stackchan --realtime
 
 ### Chapter 4. Try a scene
 
-While listening automatically, StackChan passes on speech addressed to other people and keeps listening. Address it by name when the addressee is unclear. Follow-up answers can be as short as “Shanghai” after it asks which city. StackChan can also answer with a silent nod.
+While listening automatically, StackChan stays quiet when you speak to other people and keeps listening. Address it by name when the addressee is unclear. Follow-up answers can be as short as “Shanghai” after it asks which city. StackChan can also answer with a silent nod.
 
 | Say | What happens |
 | --- | --- |

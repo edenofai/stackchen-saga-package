@@ -32,17 +32,19 @@ CASES = (
     ("Short follow-up", "Shanghai.", "speak"),
     ("Silent nod", "StackChan, give me a silent nod of your head.", "nod"),
 )
-MIC_SAMPLES = MIC_RATE * 60 // 1000
+MIC_SAMPLES = MIC_RATE * 60 // 1000  # 60 ms Opus frames, as the robot sends
+LEAD_MS = 300
+TAIL_MS = 1400  # longer than the Local endpointer's 950 ms of closing silence
 
 
-def say(text, path, voice):
+def speech_clip(text, path, voice):
+    """16 kHz mono PCM of a macOS voice saying text, padded with silence."""
     subprocess.run(["say", "-v", voice, "-o", str(path), text], check=True, timeout=20)
     pcm = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(MIC_RATE), "-f", "s16le", "-"],
         capture_output=True, check=True, timeout=20,
     ).stdout
-    # Leave enough trailing silence for the Local endpointer to close the turn.
-    return bytes(MIC_RATE * 2 * 300 // 1000) + pcm + bytes(MIC_RATE * 2 * 1400 // 1000)
+    return bytes(MIC_RATE * 2 * LEAD_MS // 1000) + pcm + bytes(MIC_RATE * 2 * TAIL_MS // 1000)
 
 
 async def send_audio(socket, mic, pcm):
@@ -57,7 +59,7 @@ async def answer_rpc(socket, rpc, result):
 
 
 async def check_output(socket, expected):
-    quiet = expected != "speak"
+    quiet = expected in ("stay_quiet", "nod")
     frames = nods = 0
     speech_events = set()
     async with asyncio.timeout(45):
@@ -99,6 +101,7 @@ async def run_cases(backend, clips):
         nonlocal last_heard
         await answer(self, *args)
         state = await self.agent().aget_state(self.config)
+        # The tool calls made since the newest user message, or none if no new one was saved (ASR heard nothing).
         calls = []
         for message in reversed(state.values.get("messages", [])):
             if message.type == "human":
@@ -135,7 +138,7 @@ async def main(voice):
     prompts = Prompts(settings.path("prompts"))
     with TemporaryDirectory(prefix="stackchan-spoken-test-") as temporary:
         folder = Path(temporary)
-        clips = [say(text, folder / f"{index}.aiff", voice) for index, (_, text, _) in enumerate(CASES)]
+        clips = [speech_clip(text, folder / f"{index}.aiff", voice) for index, (_, text, _) in enumerate(CASES)]
         speech = Speech(settings.path("models"))
         try:
             await run_cases(Local(speech, prompts, folder / "memory.sqlite"), clips)

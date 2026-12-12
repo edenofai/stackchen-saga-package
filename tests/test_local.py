@@ -21,7 +21,7 @@ from stackchan import backend_for, tools, visemes
 from stackchan.audio import FRAME_BYTES, RATE, SAMPLES
 from stackchan.camera import CAMERA
 from stackchan.local import Local, Speech, search as local_search
-from stackchan.local.sentences import Sentences
+from stackchan.local.sentences import split
 from stackchan.local.speech import kokoro_voice
 from stackchan.local.vad import Endpointer, FRAME_BYTES as VAD_FRAME
 from stackchan.realtime import Realtime
@@ -762,17 +762,15 @@ class DuckDuckGoTest(unittest.IsolatedAsyncioTestCase):
 
 class PartsTest(unittest.TestCase):
     def test_sentences(self):
-        splitter = Sentences()
-        self.assertEqual(splitter.feed("It costs 3.5 dollars. Want"), ["It costs 3.5 dollars."])
-        self.assertEqual(splitter.feed(" one?\n- **Yes**, "), ["Want one?"])
-        self.assertEqual(splitter.feed("please.\n你好！🤖今天"), ["Yes, please.", "你好！"])
-        self.assertEqual(splitter.flush(), ["今天"])
-        self.assertEqual(splitter.feed("[hello there.] ") + splitter.flush(), ["hello there."])
+        self.assertEqual(split("It costs 3.5 dollars. Want one?\n- **Yes**, please.\n你好！🤖今天"),
+                         ["It costs 3.5 dollars.", "Want one?", "Yes, please.", "你好！", "今天"])
+        self.assertEqual(split("[hello there.] "), ["hello there."])
+        self.assertEqual(split(""), [])
 
     def test_degrees_are_spoken(self):
-        self.assertEqual(Sentences().feed("It is 18.8°C (65°F) today. Turn 90° left. "),
+        self.assertEqual(split("It is 18.8°C (65°F) today. Turn 90° left. "),
                          ["It is 18.8 degrees Celsius (65 degrees Fahrenheit) today.", "Turn 90 degrees left."])
-        self.assertEqual(Sentences().feed("上海今天18°C。"), ["上海今天18摄氏度。"])
+        self.assertEqual(split("上海今天18°C。"), ["上海今天18摄氏度。"])
 
     def test_kokoro_voice(self):
         self.assertEqual(kokoro_voice("Hello", "english"), "af_bella")

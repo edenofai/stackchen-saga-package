@@ -39,13 +39,13 @@ In [`tools/__init__.py`](../src/stackchan/tools/__init__.py), replace the three 
 | No available gestures | Omit `gesture` |
 | Neither face changes nor gestures available | Omit `express` |
 
-Bind against the device's current capabilities. [Realtime](../src/stackchan/realtime/backend.py) publishes tools before discovery and refreshes them afterward. Include both gesture endpoints in `ALL_DEVICE_TOOLS` for the device-free [Admin preview](../src/stackchan/admin/console.py). Keep the saved `show_emotion`, `gestures`, and `look` settings and their existing behavior. Remove the old factories once their references have migrated.
+Bind against the device's current capabilities. [Realtime](../src/stackchan/realtime/conversation.py) publishes tools before discovery and refreshes them afterward. Include both gesture endpoints in `ALL_DEVICE_TOOLS` for the device-free [Admin preview](../src/stackchan/admin/console.py). Keep the saved `show_emotion`, `gestures`, and `look` settings and their existing behavior. Remove the old factories once their references have migrated.
 
 ### 3. Rename the head tool and update guidance
 
 - In [`tools/head.py`](../src/stackchan/tools/head.py), expose `turn_head` and document the bounds, direction, and center in its schema. Reuse the existing `HeadController.look()` path and its response and settling behavior. Keep `turn_head` gated by `settings.tools.look` and the existing head endpoint.
 - In [`prompts/personality.md`](../prompts/personality.md), replace the old tool names and duplicate gesture rules. Keep greetings happy when a face change is available. Put gesture guidance in the `express` schema so the model can use a nod for agreement or confirmation, and a shake for disagreement or refusal. Tell the model to call actions in the order requested and acknowledge physical actions only when the tool result supports the claim.
-- Keep the current photo paths in [`tools/camera.py`](../src/stackchan/tools/camera.py), the [Local photo middleware](../src/stackchan/local/agent.py), and [Realtime](../src/stackchan/realtime/backend.py). `take_photo()` has no aiming arguments. `turn_head` never triggers the camera.
+- Keep the current photo paths in [`tools/camera.py`](../src/stackchan/tools/camera.py), the [Local photo middleware](../src/stackchan/local/agent.py), and [Realtime](../src/stackchan/realtime/conversation.py). `take_photo()` has no aiming arguments. `turn_head` never triggers the camera.
 
 ## Verification
 

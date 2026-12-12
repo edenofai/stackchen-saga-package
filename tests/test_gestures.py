@@ -19,7 +19,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.device = SimpleNamespace(tools={HEAD, CAMERA, *NATIVE_GESTURES.values()}, call_tool=AsyncMock(),
                                       rpc=AsyncMock(return_value={}))
-        self.toolbox = Toolbox(self.device, {"personality": "Test persona."})
+        self.toolbox = Toolbox(self.device)
 
     def test_discovery(self):
         for capabilities in (set(), {HEAD}, set(NATIVE_GESTURES.values())):
@@ -158,7 +158,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.device.send = self.device.stop = AsyncMock()
         self.toolbox.ctx.search = lookup
         api = SimpleNamespace(send_json=AsyncMock())
-        conversation = Conversation(self.device, api, self.toolbox, "marin")
+        conversation = Conversation(self.device, api, self.toolbox, "marin", "Test persona.")
         conversation.response_id = "reply"
         conversation.reply_in_flight = True
         calls = [{"call_id": "one", "name": "express", "arguments": expression("shake_head")},
@@ -226,7 +226,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.device.call_tool.side_effect = gesture
         self.device.send = AsyncMock()
         api = SimpleNamespace(send_json=AsyncMock())
-        conversation = Conversation(self.device, api, self.toolbox, "marin")
+        conversation = Conversation(self.device, api, self.toolbox, "marin", "Test persona.")
         calls = [{"call_id": "nod", "name": "express", "arguments": expression("nod")},
                  {"call_id": "face", "name": "express", "arguments": expression(emotion="happy")},
                  {"call_id": "shake", "name": "express", "arguments": expression("shake_head")}]

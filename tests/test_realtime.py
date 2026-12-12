@@ -339,13 +339,13 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.events.get())["type"], "response.create")
             await call_camera()
             self.assertIn("error", json.loads((await self.events.get())["item"]["output"]))
-            await self.events.get()
+            self.assertEqual((await self.events.get())["type"], "response.create")
             await api.send_json({"type": "response.created", "response": {"id": "camera-answer"}})
             await api.send_json({"type": "response.done", "response": {
                 "id": "camera-answer", "status": "completed", "output": []}})
 
             await api.send_json({"type": "input_audio_buffer.committed", "item_id": "camera-request"})
-            await self.events.get()
+            self.assertEqual((await self.events.get())["type"], "response.create")
             await call_camera()
             capture = (await device.receive_json())["payload"]
             await rpc_reply(capture, {"isError": True})

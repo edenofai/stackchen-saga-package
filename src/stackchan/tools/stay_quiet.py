@@ -9,10 +9,6 @@ from ._base import NoArgs
 async def stay_quiet() -> dict:
     """Stay silent for this turn.
     Use this when the user is speaking to someone else or when a silent response fits.
-    For a silent gesture, call this alongside the gesture tool in the same response.
+    For a silent gesture, call this alongside express in the same response.
     """
-
-    return {
-        "success": True,
-        "message": "Your are staying silent.",
-    }
+    return {"success": True, "message": "You are staying silent."}

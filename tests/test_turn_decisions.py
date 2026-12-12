@@ -40,14 +40,16 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
         async with (asyncio.timeout(5), AsyncSqliteSaver.from_conn_string(":memory:") as memory,
                     httpx.AsyncClient(transport=httpx.MockTransport(completion)) as client):
             chat = ChatOpenAI(model="test-model", api_key="test-key", http_async_client=client)
-            backend = SimpleNamespace(prompts=make_prompts(self), memory=memory, speech=speech, current_search=lambda: search)
+            backend = SimpleNamespace(prompts=make_prompts(self), memory=memory, speech=speech,
+                                      current_search=lambda: search)
             conversation = LocalConversation(backend, device, "test-robot", chat)
             for _ in transcripts:
                 await conversation.answer(bytes(VAD_FRAME), asyncio.get_running_loop().time())
             history = (await conversation.agent().aget_state(conversation.config)).values["messages"]
         events = [(event.args[0]["type"], event.args[0].get("state") or event.args[0].get("text"))
                   for event in wire.send_json.await_args_list]
-        return requests, history, events, wire.send_bytes.await_count, speech.spoken, device.call_tool
+        return SimpleNamespace(requests=requests, history=history, events=events, frames=wire.send_bytes.await_count,
+                               spoken=speech.spoken, robot_calls=device.call_tool)
 
     async def test_overheard_speech_stays_silent_then_stackchan_answers(self):
         transcripts = ["Alex, pass me the remote", "StackChan, ask me which city", "Shanghai"]
@@ -59,86 +61,89 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
             sse({"content": ""}),
             sse({"content": "Shanghai, got it."}),
         ]
-        requests, history, events, frames, spoken, head = await self.run_turns(transcripts, replies)
+        turns = await self.run_turns(transcripts, replies)
 
-        self.assertEqual(len(requests), 5)
+        self.assertEqual(len(turns.requests), 5)
         self.assertEqual(replies, [])
-        self.assertEqual([tool["function"]["name"] for tool in requests[0]["tools"]][-2:], ["speak", "stay_quiet"])
-        self.assertEqual(requests[1]["messages"][-1]["tool_call_id"], "call-stay_quiet")
-        self.assertIn("Which city?", json.dumps(requests[-1]["messages"]))
-        self.assertEqual([unstamped(message.text) for message in history if message.type == "human"], transcripts)
-        self.assertEqual(spoken, [("Which city?", "english"), ("Shanghai, got it.", "english")])
-        self.assertEqual(frames, 4)
-        self.assertEqual(events, [
+        tools = [tool["function"]["name"] for tool in turns.requests[0]["tools"]]
+        self.assertEqual(tools[-2:], ["speak", "stay_quiet"])
+        self.assertEqual(turns.requests[1]["messages"][-1]["tool_call_id"], "call-stay_quiet")
+        self.assertIn("Which city?", json.dumps(turns.requests[-1]["messages"]))
+        heard = [unstamped(message.text) for message in turns.history if message.type == "human"]
+        self.assertEqual(heard, transcripts)
+        self.assertEqual(turns.spoken, [("Which city?", "english"), ("Shanghai, got it.", "english")])
+        self.assertEqual(turns.frames, 2 * len(turns.spoken))  # FakeSpeech voices each sentence as two frames
+        self.assertEqual(turns.events, [
             ("stt", transcripts[1]), ("tts", "start"), ("tts", "stop"),
             ("stt", transcripts[2]), ("tts", "start"), ("tts", "stop"),
         ])
-        head.assert_awaited_once()
-        self.assertEqual(head.await_args.args, (NATIVE_GESTURES["nod"],))
+        turns.robot_calls.assert_awaited_once()
+        self.assertEqual(turns.robot_calls.await_args.args, (NATIVE_GESTURES["nod"],))
 
     async def test_silent_nod_stays_silent_after_the_tools_return(self):
         replies = [sse({"content": "Sure."}, call("stay_quiet", {}),
                        call("express", {"gesture": "nod"}, index=1), finish="tool_calls"),
                    sse({"content": "I nodded."})]
-        requests, _, events, frames, spoken, head = await self.run_turns(["Please nod silently."], replies)
-        self.assertEqual(len(requests), 2)
+        turns = await self.run_turns(["Please nod silently."], replies)
+        self.assertEqual(len(turns.requests), 2)
         properties = {tool["function"]["name"]: tool["function"]["parameters"].get("properties", {})
-                      for tool in requests[0]["tools"]}
+                      for tool in turns.requests[0]["tools"]}
         self.assertEqual(properties["stay_quiet"], {})
         self.assertEqual(set(properties["speak"]), {"text"})
         self.assertIn("gesture", properties["express"])
-        self.assertEqual((events, frames, spoken), ([], 0, []))
-        head.assert_awaited_once()
-        self.assertEqual(head.await_args.args, (NATIVE_GESTURES["nod"],))
+        self.assertEqual((turns.events, turns.frames, turns.spoken), ([], 0, []))
+        turns.robot_calls.assert_awaited_once()
+        self.assertEqual(turns.robot_calls.await_args.args, (NATIVE_GESTURES["nod"],))
 
     async def test_invalid_speak_sends_no_audio(self):
         bad_call = call("speak", {"text": "", "extra": True})
-        requests, _, events, frames, spoken, head = await self.run_turns(
-            ["Say hello."], [sse(bad_call, finish="tool_calls"), sse({"content": ""})],
-        )
-        self.assertEqual(len(requests), 2)
-        self.assertEqual((events, frames, spoken), ([], 0, []))
-        head.assert_not_awaited()
+        turns = await self.run_turns(["Say hello."], [sse(bad_call, finish="tool_calls"), sse({"content": ""})])
+        self.assertEqual(len(turns.requests), 2)
+        self.assertEqual((turns.events, turns.frames, turns.spoken), ([], 0, []))
+        turns.robot_calls.assert_not_awaited()
 
     async def test_stay_quiet_wins_when_both_voice_tools_are_called(self):
         replies = [sse(call("speak", {"text": "Sure."}), call("express", {"gesture": "nod"}, index=1),
                        call("stay_quiet", {}, index=2), finish="tool_calls"),
                    sse(call("speak", {"text": "I nodded."}, call_id="call-speak-again"), finish="tool_calls"),
                    sse({"content": ""})]
-        requests, _, events, frames, spoken, head = await self.run_turns(["Nod."], replies)
-        self.assertEqual(len(requests), 3)
-        self.assertEqual((events, frames, spoken), ([], 0, []))
-        head.assert_awaited_once()
-        self.assertEqual(head.await_args.args, (NATIVE_GESTURES["nod"],))
+        turns = await self.run_turns(["Nod."], replies)
+        self.assertEqual(len(turns.requests), 3)
+        self.assertEqual((turns.events, turns.frames, turns.spoken), ([], 0, []))
+        turns.robot_calls.assert_awaited_once()
+        self.assertEqual(turns.robot_calls.await_args.args, (NATIVE_GESTURES["nod"],))
 
     async def test_speak_does_not_end_a_turn_with_a_search(self):
         replies = [sse(call("speak", {"text": "Let me check."}),
                        call("search_web", {"query": "Shanghai weather"}, index=1), finish="tool_calls"),
                    sse({"content": "Rain in Shanghai."})]
         search = mock.AsyncMock(return_value={"answer": "Rain.", "sources": []})
-        requests, _, _, _, spoken, _ = await self.run_turns(["Will it rain?"], replies, search=search)
+        turns = await self.run_turns(["Will it rain?"], replies, search=search)
 
         search.assert_awaited_once_with("Shanghai weather")
-        self.assertEqual(len(requests), 2)
+        self.assertEqual(len(turns.requests), 2)
         results = {message["tool_call_id"]: message["content"]
-                   for message in requests[1]["messages"] if message["role"] == "tool"}
+                   for message in turns.requests[1]["messages"] if message["role"] == "tool"}
         self.assertIn("Rain.", results["call-search_web"])
-        self.assertEqual(spoken, [("Let me check.", "english"), ("Rain in Shanghai.", "english")])
+        self.assertEqual(turns.spoken, [("Let me check.", "english"), ("Rain in Shanghai.", "english")])
 
 
-class RealtimeTurnTest(unittest.IsolatedAsyncioTestCase):
+class RealtimeTestCase(unittest.IsolatedAsyncioTestCase):
+    async def send(self, kind, **fields):
+        """Feed one Realtime API event to the conversation."""
+        event = json.dumps({"type": kind, **fields})
+        self.api.__aiter__.return_value = [WSMessage(WSMsgType.TEXT, event, None)]
+        await self.conversation.read_api()
+
+
+class RealtimeTurnTest(RealtimeTestCase):
     async def asyncSetUp(self):
         self.api = mock.MagicMock(send_json=mock.AsyncMock())
         self.wire = mock.MagicMock(closed=False, send_json=mock.AsyncMock(), send_bytes=mock.AsyncMock())
         self.device = Device(self.wire, {"version": 3}, "http://bridge/vision")
-        self.toolbox = Toolbox(self.device, make_prompts(self))
+        self.toolbox = Toolbox(self.device)
         self.toolbox.call = mock.AsyncMock(wraps=self.toolbox.call)
-        self.conversation = RealtimeConversation(self.device, self.api, self.toolbox, "marin")
-
-    async def send(self, kind, **fields):
-        event = json.dumps({"type": kind, **fields})
-        self.api.__aiter__.return_value = [WSMessage(WSMsgType.TEXT, event, None)]
-        await self.conversation.read_api()
+        self.conversation = RealtimeConversation(self.device, self.api, self.toolbox, "marin", "Test persona.")
 
     async def start_response(self, item, response_id):
         await self.send("input_audio_buffer.committed", item_id=item)
@@ -148,7 +153,7 @@ class RealtimeTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("output_modalities", request["response"])  # use the session's native audio
         await self.send("response.created", response={"id": response_id})
 
-    async def finish_response(self, response_id, *output, status="completed"):
+    async def send_done(self, response_id, *output, status="completed"):
         await self.send("response.done", response={"id": response_id, "status": status, "output": list(output)})
 
     async def audio(self, response_id, item_id):
@@ -159,12 +164,12 @@ class RealtimeTurnTest(unittest.IsolatedAsyncioTestCase):
         await self.start_response("overheard", "ignored")
         await self.audio("ignored", "ignored-audio")
         self.assertTrue(self.conversation.audio.empty())
-        await self.finish_response("ignored",
-                                   {"id": "ignored-audio", "type": "message", "role": "assistant"},
-                                   {"id": "quiet", "type": "function_call", "name": "stay_quiet", "arguments": "{}"})
-        for item in ("ignored-audio", "quiet", "overheard"):
-            self.api.send_json.assert_any_await({"type": "conversation.item.delete", "item_id": item})
-        self.assertEqual(self.api.send_json.await_count, 4)
+        await self.send_done("ignored",
+                             {"id": "ignored-audio", "type": "message", "role": "assistant"},
+                             {"id": "quiet", "type": "function_call", "name": "stay_quiet", "arguments": "{}"})
+        after_request = [event.args[0] for event in self.api.send_json.await_args_list[1:]]
+        self.assertEqual(after_request, [{"type": "conversation.item.delete", "item_id": item}
+                                         for item in ("overheard", "ignored-audio", "quiet")])
         self.wire.send_json.assert_not_awaited()
         self.wire.send_bytes.assert_not_awaited()
         self.toolbox.call.assert_not_awaited()
@@ -173,7 +178,7 @@ class RealtimeTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.api.send_json.await_args.args[0]["response"]["input"],
                          [{"type": "item_reference", "id": "directed"}])
         await self.audio("answer", "reply")
-        await self.finish_response("answer", {"id": "reply", "type": "message", "role": "assistant"})
+        await self.send_done("answer", {"id": "reply", "type": "message", "role": "assistant"})
 
         stopped = asyncio.Event()
 
@@ -197,10 +202,10 @@ class RealtimeTurnTest(unittest.IsolatedAsyncioTestCase):
     async def test_incomplete_response_cannot_release_audio_or_tools(self):
         await self.start_response("input", "incomplete")
         await self.audio("incomplete", "partial-audio")
-        await self.finish_response("incomplete",
-                                   {"id": "partial-audio", "type": "message", "role": "assistant"},
-                                   {"id": "gesture", "type": "function_call", "name": "express",
-                                    "arguments": '{"gesture":"nod"}'}, status="incomplete")
+        await self.send_done("incomplete",
+                             {"id": "partial-audio", "type": "message", "role": "assistant"},
+                             {"id": "gesture", "type": "function_call", "name": "express",
+                              "arguments": '{"gesture":"nod"}'}, status="incomplete")
         self.assertEqual(self.conversation.audio.get_nowait(), (None, b""))
         self.assertTrue(self.conversation.audio.empty())
         self.assertFalse(self.device.turn_busy())
@@ -215,7 +220,7 @@ class RealtimeTurnTest(unittest.IsolatedAsyncioTestCase):
         self.api.send_json.assert_not_awaited()
         call = {"type": "function_call", "id": "lookup", "call_id": "call-1",
                 "name": "search_web", "arguments": '{"query":"What is the weather?"}'}
-        await self.finish_response("answer", call)
+        await self.send_done("answer", call)
         self.toolbox.call.assert_awaited_once_with("search_web", call["arguments"])
         result = self.api.send_json.await_args_list[0].args[0]["item"]
         self.assertEqual((result["type"], result["call_id"]), ("function_call_output", "call-1"))
@@ -224,38 +229,33 @@ class RealtimeTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["id"] for item in followup["response"]["input"]],
                          ["directed", "lookup", result["id"]])
         await self.send("response.created", response={"id": "follow-up"})
-        await self.finish_response("follow-up")
+        await self.send_done("follow-up")
         next_turn = self.api.send_json.await_args.args[0]["response"]
         self.assertEqual(next_turn["input"][-1]["id"], "overheard")
 
-    async def test_expression_only_gets_a_followup_for_native_speech(self):
+    async def test_expression_without_speech_gets_a_followup(self):
         await self.start_response("greeting", "face")
-        await self.finish_response("face", {"type": "function_call", "id": "face-call", "call_id": "face-result",
-                                             "name": "express", "arguments": '{"emotion":"happy"}'})
-        result = self.api.send_json.await_args_list[-2].args[0]["item"]
+        await self.send_done("face", {"type": "function_call", "id": "face-call", "call_id": "face-result",
+                                      "name": "express", "arguments": '{"emotion":"happy"}'})
+        result = self.api.send_json.await_args_list[-2].args[0]["item"]  # the expression's result, then the request
         followup = self.api.send_json.await_args.args[0]
         self.assertEqual(followup["type"], "response.create")
         self.assertEqual([item["id"] for item in followup["response"]["input"]],
                          ["greeting", "face-call", result["id"]])
 
 
-class RealtimeTurnTimingTest(unittest.IsolatedAsyncioTestCase):
+class RealtimeTurnTimingTest(RealtimeTestCase):
     async def asyncSetUp(self):
         self.api = mock.MagicMock(send_json=mock.AsyncMock())
         self.device = Device(None, {"version": 3}, "http://bridge/vision")
         self.device.local_now = mock.Mock(return_value=datetime(2026, 12, 9, 16, tzinfo=timezone.utc))
-        self.conversation = RealtimeConversation(self.device, self.api, mock.Mock(**{"instructions.return_value": "Persona."}), "marin")
+        self.conversation = RealtimeConversation(self.device, self.api, mock.Mock(), "marin", "Persona.")
 
     def reply_request(self, *items):
         return {"type": "response.create", "response": {
             "instructions": "Persona.\n\nThe current local date and time is 2026-12-09 4:00PM.",
             "input": [{"type": "item_reference", "id": item} for item in items],
         }}
-
-    async def send(self, kind, **fields):
-        event = json.dumps({"type": kind, **fields})
-        self.api.__aiter__.return_value = [WSMessage(WSMsgType.TEXT, event, None)]
-        await self.conversation.read_api()
 
     async def test_wake_word_is_answered_as_the_first_line(self):
         async def woken():
@@ -266,8 +266,9 @@ class RealtimeTurnTimingTest(unittest.IsolatedAsyncioTestCase):
         await self.conversation.read_device()
         wake_id = self.api.send_json.await_args_list[0].args[0]["item"]["id"]
         self.assertEqual(self.api.send_json.await_args_list, [
-            mock.call({"type": "conversation.item.create", "item": {"id": wake_id, "type": "message", "role": "user", "content": [
-                {"type": "input_text", "text": "Hi, Stack Chan"}]}}),
+            mock.call({"type": "conversation.item.create", "item": {
+                "id": wake_id, "type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "Hi, Stack Chan"}]}}),
             mock.call(self.reply_request(wake_id))])
         self.device.send.assert_not_awaited()
         self.assertTrue(self.device.turn_busy())
