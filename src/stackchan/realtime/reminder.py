@@ -37,7 +37,8 @@ async def battery_speech(connect, instructions, facts, level):
         await api.send_json({"type": "response.create", "response": {
             "conversation": "none", "output_modalities": ["audio"],
             "instructions": spell_level(level, instructions),
-            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": facts}]}],
+            "input": [{"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": f"{facts}\nBattery: {level} percent."}]}],
             "audio": {"output": {"voice": settings.realtime.voice, "format": {"type": "audio/pcm", "rate": RATE}}},
         }})
         line, pcm = await read_reminder(api)

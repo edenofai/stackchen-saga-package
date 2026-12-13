@@ -56,7 +56,7 @@ def make_app(token, backend, admin=None):
             if number != last:  # a new reminder: retire the last line only if the robot played it just before this
                 retire = last_line if number == last + 1 else None
             retire_line = retire or ("(first reminder)" if number == 0 else "(unavailable)")
-            facts = f"Previous line to retire: {retire_line}\nBattery: {level} percent."
+            facts = f"Previous line to retire: {retire_line}"  # each backend adds the level its own way
             async with asyncio.timeout(45):
                 line, pcm = await backend.battery_speech(backend.prompts["system/low-battery"], facts, level)
                 audio = await asyncio.to_thread(notification_ogg, pcm)

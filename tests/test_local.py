@@ -150,7 +150,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.speech.spoken[-1], (f"I have {word} percent battery left. {joke}", "english"))
             instructions, facts = (message["content"] for message in self.requests[-1]["messages"])
             self.assertIn("<battery_level>", instructions)
-            self.assertIn(str(level), facts)
+            self.assertNotRegex(facts, r"\d|percent")  # a level the model sees replaces the placeholder
             self.assertIn(previous, facts)
         async with self.backend.memory.conn.execute("SELECT COUNT(*) FROM robots") as rows:
             self.assertEqual(await rows.fetchone(), (0,))
@@ -195,9 +195,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get(f"/xiaozhi/battery/{level}?played={played}", headers=headers)
             self.assertEqual(response.status, 200)
             self.assertTrue((await response.read()).startswith(b"OggS"))
-            previous_line, battery = self.requests[-1]["messages"][-1]["content"].splitlines()
-            self.assertIn(previous, previous_line)
-            self.assertEqual(battery, f"Battery: {level} percent.")
+            facts = self.requests[-1]["messages"][-1]["content"]
+            retired = previous if previous.startswith("(") else f"I have <battery_level> battery left. {previous}"
+            self.assertEqual(facts, f"Previous line to retire: {retired}")
 
     async def test_battery_request_in_flight_yields_to_conversation(self):
         headers = {"Device-Id": "robot-1", "Authorization": "Bearer robot-secret"}

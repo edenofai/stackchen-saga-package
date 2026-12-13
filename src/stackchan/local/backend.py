@@ -80,12 +80,15 @@ class Local:
         self.recorder.stop()
 
     async def battery_speech(self, instructions, facts, level):
+        """Return the line as the model wrote it, placeholder and all, since it comes back as the line to retire.
+        The model never sees a percentage: given the level, or a past line with one, it wrote numbers in place of
+        the placeholder in up to a third of replies, some of them wrong."""
         instructions += (f"\nWrite {LEVEL_PLACEHOLDER} exactly once in the opening sentence in place of the whole "
                          f"battery percentage, including the unit. Example: I only have {LEVEL_PLACEHOLDER} battery left.")
         async with agent.chat_model(settings.local) as chat:
             reply = await chat.ainvoke([SystemMessage(instructions), HumanMessage(facts)])  # no history or tools
-        line = fill_battery_level(level, reply.text.strip())
-        pcm, _ = await self.speech.synthesize(line, "english", mouth_cues=False)
+        line = reply.text.strip()
+        pcm, _ = await self.speech.synthesize(fill_battery_level(level, line), "english", mouth_cues=False)
         return line, pcm
 
     async def describe(self):
