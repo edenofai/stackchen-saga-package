@@ -22,7 +22,6 @@ class Memory:
         app.router.add_put(PERSON, authorize(self.save))
         app.router.add_delete(PERSON, authorize(self.delete))
         app.router.add_post(PERSON + "/voice", authorize(self.record_voice))
-        app.router.add_delete(PERSON + "/voice", authorize(self.forget_voice))
         app.router.add_delete(BASE + "/listening", authorize(self.stop_listening))
 
     async def list_people(self, request):
@@ -49,7 +48,8 @@ class Memory:
         return web.json_response({})
 
     async def record_voice(self, request):
-        """Add the next utterance a robot hears to this person's voice; the page shows a sentence to read aloud."""
+        """Record the sentence the page shows, read aloud to a robot, as a sample of this person's voice. ?replace=1
+        starts their voice over from it, so a new recording drops the old voice only once it has a sample."""
         person_id = int(request.match_info["id"])
         if not self.records:
             return problem(409, "Voices are recorded in Local mode, and this bridge runs Realtime. "
@@ -57,22 +57,18 @@ class Memory:
         if self.people.get(person_id) is None:
             return problem(404, GONE)
         try:
-            vector = await self.backend.voice_sample()
-        except TimeoutError:
-            return problem(504, "StackChan heard nothing. Wake it, then read the sentence aloud.")
-        except ValueError as exc:  # too little speech in the clip, in a sentence the page shows
+            sample = await self.backend.voice_sample()
+        except TimeoutError as exc:  # no robot listening, or nobody spoke
+            return problem(504, str(exc))
+        except ValueError as exc:  # too little speech
             return problem(422, str(exc))
-        if vector is None:  # the page stopped listening, or a newer recording took over
-            return problem(409, "Stopped listening before anyone spoke.", stopped=True)
-        samples = self.people.add_voice(person_id, vector)
+        if sample is None:  # the page stopped recording, or a newer recording took over
+            return problem(409, "Stopped recording.", stopped=True)
+        vector, speech = sample
+        samples = self.people.add_voice(person_id, vector, replace=request.query.get("replace") == "1")
         if samples is None:  # deleted while StackChan listened
             return problem(404, GONE)
-        return web.json_response({"samples": samples})
-
-    async def forget_voice(self, request):
-        if not self.people.clear_voice(int(request.match_info["id"])):
-            return problem(404, GONE)
-        return web.json_response({})
+        return web.json_response({"samples": samples, "speech": round(speech, 1)})
 
     async def stop_listening(self, request):
         if self.records:

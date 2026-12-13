@@ -65,7 +65,6 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
                              ("GET", "/admin/api/memory/people"), ("POST", "/admin/api/memory/people"),
                              ("PUT", "/admin/api/memory/people/1"), ("DELETE", "/admin/api/memory/people/1"),
                              ("POST", "/admin/api/memory/people/1/voice"),
-                             ("DELETE", "/admin/api/memory/people/1/voice"),
                              ("DELETE", "/admin/api/memory/listening")]:
             for token in ("", "wrong"):
                 self.assertEqual((await self.api(method, path, {}, token=token))[0], 401, (method, path, token))

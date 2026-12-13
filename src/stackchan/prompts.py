@@ -58,13 +58,20 @@ def heard(text, name=None, sure=False):
     return f"Heard: {text}"
 
 
+# What heard() means, for the model: with people to choose from and no voice matched, it otherwise guesses.
+HEARD = ('You know these people\'s voices. "Heard from <name>:" before what someone said means you recognized '
+         'their voice, and "Heard from someone who sounds like <name>:" means it may be them. "Heard:" alone means '
+         "you can't tell who is speaking, so don't call them by name or assume it is anyone above unless they say "
+         "who they are. Don't talk about recognizing voices unless asked.")
+
+
 def with_people(instructions, people):
-    """The system prompt with the people in Memory, as People.all() lists them."""
+    """The system prompt with the people in Memory, as People.all() lists them, and what heard() tells about them."""
     if not people:
         return instructions
     lines = [f"- {person['name']}: {person['notes']}" if person["notes"] else f"- {person['name']}"
              for person in people]
-    return f"{instructions}\n\nPeople you know:\n" + "\n".join(lines)
+    return f"{instructions}\n\nPeople you know:\n" + "\n".join(lines) + f"\n\n{HEARD}"
 
 
 def check(prompt, text):

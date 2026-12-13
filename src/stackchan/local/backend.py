@@ -39,7 +39,7 @@ class Local:
 
     def __init__(self, speech, prompts, memory_path, people):
         self.speech, self.prompts, self.memory_path, self.people = speech, prompts, memory_path, people
-        self.sampler = speaker.Sampler()
+        self.recorder = speaker.Recorder()
         self.stack = contextlib.AsyncExitStack()
         self.search = self.search_provider = None  # the search callable, and the provider it actually uses
         self.search_setting = None  # the web_search setting self.search was made for
@@ -63,21 +63,21 @@ class Local:
     async def stop(self):
         await self.stack.aclose()
 
-    async def voice_sample(self, seconds=30):
-        """The voiceprint of the next utterance a robot hears, for the Memory page: None if stop_listening() ended the
-        wait, TimeoutError if nobody spoke, ValueError if it held too little speech."""
-        pcm = await self.sampler.next(seconds)
+    async def voice_sample(self):
+        """(voiceprint, seconds of speech) of a sentence read to a robot, recorded for the Memory page: None if
+        stop_listening() ended the recording. TimeoutError and ValueError say what went wrong in words the page shows."""
+        pcm = await self.recorder.record()
         if pcm is None:
             return None
-        logging.info("Taking %.1fs of audio as a voice sample", len(pcm) / 2 / RATE)
-        vector = await self.speech.voiceprint(pcm, least=speaker.ENROLL_SPEECH)
+        vector, speech = await self.speech.voiceprint(pcm, least=speaker.ENROLL_SPEECH)
+        logging.info("Recorded a voice sample: %.1fs of speech in %.1fs of audio", speech, len(pcm) / 2 / RATE)
         if vector is None:
-            raise ValueError(f"StackChan heard under {speaker.ENROLL_SPEECH:g} seconds of speech. "
-                             "Try a longer sentence.")
-        return vector
+            raise ValueError(f"StackChan heard {speech:.1f} seconds of speech and needs {speaker.ENROLL_SPEECH:g}. "
+                             "Read the whole sentence without stopping.")
+        return vector, speech
 
     def stop_listening(self):
-        self.sampler.stop()
+        self.recorder.stop()
 
     async def battery_speech(self, instructions, facts, level):
         instructions += (f"\nWrite {LEVEL_PLACEHOLDER} exactly once in the opening sentence in place of the whole "
@@ -181,12 +181,14 @@ class Conversation:
                 elif kind == "wake":  # the wake word is the user's first line, so StackChan greets back
                     self.reply = asyncio.create_task(self.answer(data, time.perf_counter(), self.reply))
                 elif not self.device.speaking:  # the mic is ignored while StackChan talks
+                    if kind == "audio" and self.backend.recorder.hear(self.device.id, data):
+                        self.vad.reset(self.vad.manual)  # a voice sample for the Memory page is no turn
+                        self.device.note_activity()
+                        continue
                     utterance = self.vad.feed(data) if kind == "audio" else self.vad.flush()
                     if utterance or self.vad.speech:
                         self.device.note_activity()
-                    # The Memory page may be waiting for it as a voice sample. Otherwise answer in order, even if the
-                    # previous turn is still being transcribed.
-                    if utterance and not self.backend.sampler.take(utterance):
+                    if utterance:  # answered in order, even if the previous turn is still being transcribed
                         self.reply = asyncio.create_task(self.answer(utterance, time.perf_counter(), self.reply))
         finally:
             discovery.cancel()
@@ -212,6 +214,7 @@ class Conversation:
             else:
                 text, language = await self.backend.speech.transcribe(utterance)
                 if not text:
+                    logging.info("Heard no words in %.1fs of audio", len(utterance) / 2 / RATE)
                     return
                 logging.info("Heard (%s, ASR %.2fs): %s", language or "?", time.perf_counter() - heard_at, text)
                 name, sure = await self.recognize(utterance)
@@ -252,7 +255,7 @@ class Conversation:
         names, voices = self.backend.people.voices()
         if not names:
             return None, False
-        vector = await self.backend.speech.voiceprint(pcm)
+        vector, _ = await self.backend.speech.voiceprint(pcm)
         return (None, False) if vector is None else speaker.identify(vector, names, voices)
 
     async def think(self, text, language, voiced, name, sure):

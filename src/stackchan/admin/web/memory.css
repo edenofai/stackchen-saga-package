@@ -25,9 +25,15 @@
 /* ---------- recording a voice ---------- */
 
 .voice { margin-top: 14px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-tint); }
-.voice-how { margin: 0; padding-left: 20px; font-size: 14px; }
+/* One segment per sentence: recorded, skipped, the one to read now, and those still to come. */
+.voice-steps { display: flex; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; }
+.voice-steps li { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.voice-steps li.saved { background: var(--ok); }
+.voice-steps li.skipped { background: var(--faint); }
+.voice-steps li.current { background: var(--accent-text); }
+.voice-how { margin: 0 0 16px; padding-left: 20px; font-size: 14px; }
 .voice-how li + li { margin-top: 4px; }
-.voice-note { margin: 10px 0 0; color: var(--muted); font-size: 13.5px; }
+.voice-note { margin: -6px 0 16px; color: var(--muted); font-size: 13.5px; }
 .voice-step {
   margin: 0;
   color: var(--faint);
@@ -40,13 +46,17 @@
 .voice .actions { margin-top: 18px; }
 .voice .actions:first-child { margin-top: 0; }
 .voice-status { display: inline-flex; align-items: center; gap: 9px; }
-.voice-status.listening, .voice-status.done { color: var(--text); font-weight: 600; }
-.voice-status.listening::before, .voice-status.done::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; }
-.voice-status.listening::before { background: var(--accent-text); animation: listening 1.4s ease-in-out infinite; }
-.voice-status.done::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
+.voice-status.recording, .voice-status.done, .voice-status.saved { color: var(--text); font-weight: 600; }
+.voice-status.recording::before, .voice-status.done::before, .voice-status.saved::before {
+  content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%;
+}
+.voice-status.recording::before { background: var(--danger); animation: recording 1.4s ease-in-out infinite; }
+.voice-status.done::before, .voice-status.saved::before {
+  background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent);
+}
 .voice-status.retry { color: var(--warn); }
 .voice-status.failed { color: var(--danger); }
-@keyframes listening { 50% { opacity: 0.3; } }
+@keyframes recording { 50% { opacity: 0.3; } }
 
 /* ---------- small screens ---------- */
 
@@ -65,5 +75,5 @@
   .tabs button[aria-selected="true"]::after { left: 6px; right: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .voice-status.listening::before { animation: none; }
+  .voice-status.recording::before { animation: none; }
 }

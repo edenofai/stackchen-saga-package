@@ -10,14 +10,13 @@ export const setToken = (value) => { token = value; };
 // handler runs when the bridge turns the token down, before the request throws SignedOut.
 export const onRefused = (handler) => { refused = handler; };
 
-// keepalive: let the request finish after the page that sent it has closed.
-export async function api(path, { method = "GET", body, etag, keepalive } = {}) {
+export async function api(path, { method = "GET", body, etag } = {}) {
   const headers = { Authorization: `Bearer ${token}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (etag) headers["If-Match"] = etag;
   let response;
   try {
-    response = await fetch(path, { method, headers, body: JSON.stringify(body), keepalive });
+    response = await fetch(path, { method, headers, body: JSON.stringify(body) });
   } catch {
     throw new Error("The bridge isn't reachable. Is it still running?");
   }

@@ -54,20 +54,17 @@ class People:
     def delete(self, person_id):
         return self.write("DELETE FROM people WHERE id = ?", person_id).rowcount > 0
 
-    def add_voice(self, person_id, vector):
-        """Add one sample's unit vector to someone's voice; returns their sample count, or None if no such person."""
+    def add_voice(self, person_id, vector, replace=False):
+        """Add one sample's unit vector to someone's voice, or with replace start it over from this sample; returns
+        their sample count, or None if there is no such person."""
         row = self.db.execute("SELECT voice, samples FROM people WHERE id = ?", (person_id,)).fetchone()
         if row is None:
             return None
-        voice = np.asarray(vector, np.float32)
-        if row["voice"] is not None:
-            voice = voice + np.frombuffer(row["voice"], np.float32)
-        samples = row["samples"] + 1
+        voice, samples = np.asarray(vector, np.float32), 1
+        if row["voice"] is not None and not replace:
+            voice, samples = voice + np.frombuffer(row["voice"], np.float32), row["samples"] + 1
         self.write("UPDATE people SET voice = ?, samples = ? WHERE id = ?", voice.tobytes(), samples, person_id)
         return samples
-
-    def clear_voice(self, person_id):
-        return self.write("UPDATE people SET voice = NULL, samples = 0 WHERE id = ?", person_id).rowcount > 0
 
     def voices(self):
         """(names, matrix) of everyone with a voice, each row unit length, so a dot product is cosine similarity."""

@@ -41,7 +41,8 @@ class FakeSpeech:
 
     def __init__(self):
         self.transcripts, self.heard, self.spoken = [], [], []
-        self.voice, self.voiceprints = None, []  # the voiceprint every utterance gets, and (PCM bytes, least) asked
+        # The voiceprint and seconds of speech every utterance gets, and the (PCM bytes, least) asked for.
+        self.voice, self.speech, self.voiceprints = None, 0.5, []
         self.ready = {}
         self.cues = [(visemes.REST, SAMPLES * 2)]  # the mouth poses of each sentence's two frames
 
@@ -58,7 +59,7 @@ class FakeSpeech:
 
     async def voiceprint(self, pcm, least=speaker.MIN_SPEECH):
         self.voiceprints.append((len(pcm), least))
-        return self.voice
+        return self.voice, self.speech
 
 
 def sse(*deltas, finish="stop"):

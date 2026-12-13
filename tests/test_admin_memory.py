@@ -5,6 +5,7 @@ import numpy as np
 from aiohttp import ClientSession, web
 
 from stackchan.admin import Admin
+from stackchan.prompts import HEARD
 from stackchan.server import make_app
 from support import Backend, Listener, make_people, make_prompts
 
@@ -13,6 +14,7 @@ PEOPLE = "/admin/api/memory/people"
 LISTENING = "/admin/api/memory/listening"
 AUTH = {"Authorization": "Bearer robot-secret"}
 VOICE = np.array([1, 0, 0], np.float32)
+SAMPLE = (VOICE, 4.24)  # a voiceprint, and its seconds of speech
 
 
 class MemoryTest(unittest.IsolatedAsyncioTestCase):
@@ -37,9 +39,9 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
     async def add(self, name, notes=""):
         return (await self.api("POST", PEOPLE, {"name": name, "notes": notes}))[1]["person"]["id"]
 
-    async def recording(self, person_id):
+    async def recording(self, person_id, query=""):
         """A request for a voice sample, handed back once StackChan listens for it."""
-        request = asyncio.create_task(self.api("POST", f"{PEOPLE}/{person_id}/voice"))
+        request = asyncio.create_task(self.api("POST", f"{PEOPLE}/{person_id}/voice{query}"))
         await asyncio.wait_for(self.listener.waiting.wait(), 5)
         return request
 
@@ -79,28 +81,27 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.api("PUT", path, {"name": "Jeffrey"}), gone)  # not a clash with Jeffrey's name
         self.assertEqual((await self.client.delete(f"{PEOPLE}/anna", headers=AUTH)).status, 404)
 
-    async def test_record_and_forget_a_voice(self):
+    async def test_record_and_replace_a_voice(self):
         anna = await self.add("Anna")
         for samples in (1, 2):
             request = await self.recording(anna)
-            self.listener.hear(VOICE)
-            self.assertEqual(await request, (200, {"samples": samples}))
-        self.assertEqual(self.people.get(anna)["samples"], 2)
+            self.listener.hear(SAMPLE)
+            self.assertEqual(await request, (200, {"samples": samples, "speech": 4.2}))
         self.assertEqual(self.people.voices()[0], ["Anna"])
-
-        self.assertEqual(await self.api("DELETE", f"{PEOPLE}/{anna}/voice"), (200, {}))
-        self.assertEqual(self.people.get(anna)["samples"], 0)
-        self.assertEqual((await self.api("DELETE", f"{PEOPLE}/99/voice"))[0], 404)
+        request = await self.recording(anna, "?replace=1")  # a new recording's first sample
+        self.listener.hear(SAMPLE)
+        self.assertEqual(await request, (200, {"samples": 1, "speech": 4.2}))
+        self.assertEqual(self.people.get(anna)["samples"], 1)
 
     async def test_recording_fails_in_words_the_page_shows(self):
         anna = await self.add("Anna")
         request = await self.recording(anna)
-        self.listener.hear(TimeoutError())
-        self.assertEqual(await request,
-                         (504, {"error": "StackChan heard nothing. Wake it, then read the sentence aloud."}))
+        asleep = "StackChan isn't listening. Wake it, wait for its greeting, then press Record."
+        self.listener.hear(TimeoutError(asleep))
+        self.assertEqual(await request, (504, {"error": asleep}))
 
-        too_short = "StackChan heard under 3 seconds of speech. Try a longer sentence."
-        request = await self.recording(anna)
+        too_short = "StackChan heard 1.2 seconds of speech and needs 3. Read the whole sentence without stopping."
+        request = await self.recording(anna, "?replace=1")
         self.listener.hear(ValueError(too_short))
         self.assertEqual(await request, (422, {"error": too_short}))
         self.assertEqual(self.people.get(anna)["samples"], 0)
@@ -132,7 +133,7 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         anna = await self.add("Anna")
         request = await self.recording(anna)
         self.assertEqual(await self.api("DELETE", f"{PEOPLE}/{anna}"), (200, {}))
-        self.listener.hear(VOICE)
+        self.listener.hear(SAMPLE)
         self.assertEqual((await request)[0], 404)
         self.assertEqual(self.people.all(), [])
 
@@ -150,7 +151,7 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
     async def test_local_preview_names_the_people(self):
         await self.add("Anna", "Jeffrey's sister.")
         _, local = await self.api("GET", "/admin/api/preview?backend=local")
-        self.assertEqual(local["system"], "Test prompt\n\nPeople you know:\n- Anna: Jeffrey's sister.")
+        self.assertEqual(local["system"], f"Test prompt\n\nPeople you know:\n- Anna: Jeffrey's sister.\n\n{HEARD}")
         _, realtime = await self.api("GET", "/admin/api/preview?backend=realtime")
         self.assertEqual(realtime["system"], "Test prompt")
 

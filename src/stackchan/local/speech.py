@@ -64,7 +64,7 @@ class Speech:
         return await self.run(self._synthesize, text, language, mouth_cues)
 
     async def voiceprint(self, pcm, least=speaker.MIN_SPEECH):
-        """16 kHz int16 PCM -> a unit-length voiceprint of its speech, or None if it holds under least seconds."""
+        """16 kHz int16 PCM -> (a unit-length voiceprint of its speech, or None under least seconds; seconds of speech)."""
         return await self.run(self._voiceprint, pcm, least)
 
     def _load(self):
@@ -103,9 +103,10 @@ class Speech:
 
     def _voiceprint(self, pcm, least):
         audio = speaker.speech_only(pcm)
-        if len(audio) < least * MIC_RATE:
-            return None
-        return np.asarray(self.voice.encode(audio), np.float32)
+        seconds = len(audio) / MIC_RATE
+        if seconds < least:
+            return None, seconds
+        return np.asarray(self.voice.encode(audio), np.float32), seconds
 
     def _synthesize(self, text, language, mouth_cues=True):
         import mlx.core as mx
