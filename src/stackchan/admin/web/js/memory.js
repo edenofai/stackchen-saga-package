@@ -1,7 +1,7 @@
 // Memory: the people StackChan knows. In Local mode the bridge tells the model whose voice it heard and gives it their
 // notes; this page adds and edits people, and voice.js records their voices through the robot.
 import { api, failed, get } from "./api.js";
-import { app, h, notice, pageHead, plural, put, showing, subtle, toast } from "./ui.js";
+import { app, h, notice, pageHead, plural, put, showing, toast } from "./ui.js";
 import * as voice from "./voice.js";
 
 const API = "/admin/api/memory";
@@ -11,6 +11,10 @@ let recording = false;               // false on a Realtime bridge, which can't 
 let editing = null;                  // the open form: "new", the id of the person being edited, or null
 let draft = { name: "", notes: "" }; // the form as typed, so it survives a redraw
 let formError = null;                // why the bridge turned the form down
+let confirmLayer = null;             // open delete confirmation modal, if any
+let confirmBusy = false;
+
+document.querySelector(".tabs").addEventListener("click", () => { if (!showing("memory")) closeConfirm(); });
 
 export async function load() {
   ({ people, recording } = await get(`${API}/people`));
@@ -18,10 +22,12 @@ export async function load() {
 
 export function discard() {
   voice.end();
+  closeConfirm();
   editing = null;
 }
 
 const button = (label, onclick, props = {}) => h("button", { type: "button", class: "btn", onclick, ...props }, label);
+const peopleCount = (count) => (count === 1 ? "1 person" : `${count} people`);
 
 export function render() {
   put(app,
@@ -29,46 +35,51 @@ export function render() {
     h("div", { class: "memory" },
       recording ? null : notice("info", "Voices are recorded and recognised in Local mode. This bridge is running "
         + "Realtime, so you can edit people here but not record their voices.", { alert: false }),
-      h("section", { class: "card block" },
-        h("div", { class: "block-head" }, h("h2", {}, "People"), subtle("Add person", () => openForm())),
-        h("div", { id: "people" }))));
+      h("section", { class: "card people-card" },
+        h("div", { class: "people-head" },
+          h("div", { class: "people-title" },
+            h("h2", {}, "People"),
+            h("span", { class: "meta-pill", id: "people-count", hidden: !people.length }, peopleCount(people.length))),
+          button("Add person", () => openForm(), { class: "btn primary subtle" })),
+        h("div", { class: "people-body", id: "people" }))));
   drawPeople();
 }
 
-// Redraws the list, keeping focus on the control that had it. focusPanel moves focus into the recording panel.
-function drawPeople(focusPanel = false) {
+// Redraws the list, keeping focus on the control that had it.
+function drawPeople() {
   const box = document.getElementById("people");
   if (!box || !showing("memory")) return;
+  const count = document.getElementById("people-count");
+  if (count) {
+    count.textContent = peopleCount(people.length);
+    count.hidden = !people.length;
+  }
   const active = document.activeElement;
   const focusId = box.contains(active) ? active.id : "";
-  focusPanel ||= voice.hasFocus();
   put(box, people.length || editing === "new"
-    ? h("ul", { class: "people" }, editing === "new" ? h("li", { class: "person" }, personForm()) : null,
+    ? h("ul", { class: "people" },
+        editing === "new" ? h("li", { class: "person person--editing" }, personForm()) : null,
         people.map(personItem))
     : h("p", { class: "block-empty" }, "StackChan doesn't know anyone yet. Press Add person to introduce yourself."));
   if (focusId) document.getElementById(focusId)?.focus();
-  voice.draw(focusPanel);
 }
 
 function personItem(person) {
-  const open = voice.openFor(person.id);
   const nameId = `person-${person.id}`;
   const action = (key, label, onclick, props) => button(label, onclick,
     { class: "btn subtle", id: `${key}-${person.id}`, "aria-describedby": nameId, ...props });
-  return h("li", { class: "person" },
+  return h("li", { class: editing === person.id ? "person person--editing" : "person" },
     editing === person.id ? personForm() : h("div", { class: "person-row" },
       h("div", { class: "person-text" },
         h("h3", { id: nameId }, person.name),
-        h("p", { class: person.notes ? null : "muted" }, person.notes || "No notes"),
+        h("p", { class: person.notes ? "person-notes" : "person-notes empty" }, person.notes || "No notes"),
         person.samples ? h("span", { class: "pill ok" }, `Voice recorded · ${plural(person.samples, "sample")}`)
           : h("span", { class: "pill" }, "No voice yet")),
       h("div", { class: "person-actions" },
-        action("record", person.samples ? "Record again" : "Record voice", () => (open ? voice.close() : voice.open(person, drawPeople, refresh)),
-               { disabled: !recording, "aria-expanded": String(open), "aria-controls": open ? "voice" : null }),
+        action("record", person.samples ? "Record again" : "Record voice", () => voice.open(person, refresh),
+               { disabled: !recording, "aria-haspopup": "dialog" }),
         action("edit", "Edit", () => openForm(person)),
-        action("delete", "Delete", () => remove(person)))),
-    open ? h("div", { class: "voice", id: "voice", role: "group", "aria-label": `Record ${person.name}'s voice`,
-                      "aria-live": "polite" }) : null);
+        action("delete", "Delete", () => remove(person), { class: "btn subtle danger" }))));
 }
 
 function personForm() {
@@ -117,14 +128,76 @@ async function savePerson(event) {
   document.getElementById("form-name")?.focus();
 }
 
-async function remove(person) {
-  if (!confirm(`Delete ${person.name}? StackChan forgets their notes and voice.`)) return;
-  if (voice.openFor(person.id)) voice.end();
-  try {
-    const { ok, status, data } = await api(`${API}/people/${person.id}`, { method: "DELETE" });
-    if (!ok && status !== 404) toast(data.error || `Not deleted (HTTP ${status}).`);  // 404: already gone
-  } catch (error) { failed(error); return; }
-  refresh();
+function onConfirmKeyDown(event) {
+  if (!confirmLayer) return;
+  if (event.key === "Escape") {
+    if (!confirmBusy) { event.preventDefault(); closeConfirm(true); }
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const focusable = [...confirmLayer.querySelectorAll("button:not(:disabled)")];
+  if (!focusable.length) return;
+  const first = focusable[0], last = focusable.at(-1);
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function closeConfirm(restoreFocus = false) {
+  if (!confirmLayer) return;
+  const returnId = confirmLayer.dataset.returnFocus;
+  confirmLayer.remove();
+  confirmLayer = null;
+  confirmBusy = false;
+  document.body.classList.remove("modal-open");
+  document.removeEventListener("keydown", onConfirmKeyDown);
+  if (restoreFocus && returnId) document.getElementById(returnId)?.focus();
+}
+
+function remove(person) {
+  closeConfirm();
+  const cancelBtn = button("Cancel", () => { if (!confirmBusy) closeConfirm(true); });
+  const closeBtn = h("button", { type: "button", class: "modal-close", "aria-label": "Close",
+                                 onclick: () => { if (!confirmBusy) closeConfirm(true); } }, "×");
+  const deleteBtn = button("Delete", async () => {
+    if (confirmBusy) return;
+    confirmBusy = true;
+    cancelBtn.disabled = closeBtn.disabled = deleteBtn.disabled = true;
+    deleteBtn.textContent = "Deleting…";
+    if (voice.openFor(person.id)) voice.end();
+    try {
+      const { ok, status, data } = await api(`${API}/people/${person.id}`, { method: "DELETE" });
+      closeConfirm();
+      if (!ok && status !== 404) toast(data.error || `Not deleted (HTTP ${status}).`);  // 404: already gone
+      refresh();
+    } catch (error) {
+      closeConfirm();
+      failed(error);
+    }
+  }, { class: "btn danger-primary" });
+
+  const modal = h("div", { class: "modal modal--narrow", role: "alertdialog", "aria-modal": "true",
+                           "aria-labelledby": "confirm-title", "aria-describedby": "confirm-desc" },
+    h("div", { class: "modal-head" },
+      h("div", { class: "modal-head-text" }, h("h2", { id: "confirm-title" }, "Delete person")),
+      closeBtn),
+    h("div", { class: "modal-body" },
+      h("p", { class: "confirm-text", id: "confirm-desc" },
+        "Delete ", h("strong", {}, person.name), "? StackChan forgets their notes and voice.")),
+    h("div", { class: "modal-foot actions" },
+      h("div", { class: "modal-actions" }, cancelBtn, deleteBtn)));
+
+  confirmLayer = h("div", { class: "modal-backdrop", role: "presentation", "data-return-focus": `delete-${person.id}`,
+                            onclick: (event) => { if (event.target === confirmLayer && !confirmBusy) closeConfirm(true); } },
+                   modal);
+  document.body.append(confirmLayer);
+  document.body.classList.add("modal-open");
+  document.addEventListener("keydown", onConfirmKeyDown);
+  cancelBtn.focus();
 }
 
 async function refresh() {

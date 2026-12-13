@@ -1,39 +1,128 @@
-/* Memory: the people StackChan knows, the form that adds or edits one, and the panel that records a voice.
-   Loaded after style.css and settings.css; the form borrows the settings .field rules. */
+/* Memory: the people StackChan knows, the form that adds or edits one, and the floating modal that records a voice.
+   Loaded after style.css and settings.css; the form borrows settings .field rules and the header borrows .meta-pill. */
 
 .memory { max-width: 880px; padding-bottom: 48px; }
 .notice.info { background: var(--local-soft); color: var(--local); border-color: color-mix(in srgb, var(--local) 28%, transparent); }
+body.modal-open { overflow: hidden; }
 
-/* ---------- people ---------- */
+/* ---------- people card & header ---------- */
+
+.people-card { overflow: hidden; }
+.people-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel-tint) 60%, transparent);
+}
+.people-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.people-title h2 { margin: 0; font-size: 17px; line-height: 1.35; }
+.people-body { padding: 8px 24px 12px; }
+.people-body .block-empty { margin: 0; padding: 14px 0; }
+
+/* ---------- user entries ---------- */
 
 .people { margin: 0; padding: 0; list-style: none; }
 .person { padding: 16px 0; border-top: 1px solid var(--line); }
-.person:first-child { padding-top: 6px; border-top: 0; }
-.person:last-child { padding-bottom: 0; }
-.person-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; }
+.person:first-child { border-top: 0; }
+.person-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .person-text { flex: 1 1 260px; min-width: 0; }
-.person-text h3 { margin: 0; font-size: 15.5px; line-height: 1.35; overflow-wrap: anywhere; }
-.person-text p { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.person-text h3 { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.person-notes { margin: 3px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.person-notes.empty { color: var(--faint); }
 .person-text .pill { margin-top: 8px; }
 .person-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn.danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.btn.danger-primary {
+  border-color: #b42318;
+  background: #b42318;
+  color: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15), inset 0 1px 0 rgb(255 255 255 / 0.15);
+}
+.btn.danger-primary:hover:not(:disabled) { border-color: #961d14; background: #961d14; }
 
 /* ---------- add and edit ---------- */
 
+.person-form { padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-tint); }
 .person-form .fields--compact { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); margin-top: 0; }
 .person-form .actions { justify-content: flex-end; margin-top: 14px; }
 
-/* ---------- recording a voice ---------- */
+/* ---------- floating modals (voice recording & delete confirmation) ---------- */
 
-.voice { margin-top: 14px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-tint); }
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 25;  /* above .topbar (20), below #toast (30) */
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.modal {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--shadow-lift);
+}
+.modal--narrow { width: min(440px, 100%); }
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px 16px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel-tint) 60%, transparent);
+}
+.modal-head-text { min-width: 0; }
+.modal-head h2 { margin: 0; font-size: 17px; line-height: 1.3; }
+.voice-who { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+.modal-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.modal-close:hover { border-color: var(--line); background: var(--soft); color: var(--text); }
+
+.modal-body { padding: 20px 22px; }
+.confirm-text { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.confirm-text strong { color: var(--text); font-weight: 650; }
 /* One segment per sentence: recorded, skipped, the one to read now, and those still to come. */
-.voice-steps { display: flex; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; }
+.voice-steps { display: flex; gap: 6px; margin: 0 0 18px; padding: 0; list-style: none; }
 .voice-steps li { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
 .voice-steps li.saved { background: var(--ok); }
 .voice-steps li.skipped { background: var(--faint); }
 .voice-steps li.current { background: var(--accent-text); }
-.voice-how { margin: 0 0 16px; padding-left: 20px; font-size: 14px; }
+.voice-how { margin: 0 0 16px; padding-left: 20px; color: var(--muted); font-size: 13.5px; }
 .voice-how li + li { margin-top: 4px; }
-.voice-note { margin: -6px 0 16px; color: var(--muted); font-size: 13.5px; }
+.voice-note { margin: -6px 0 16px; color: var(--faint); font-size: 13px; }
+.voice-card {
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-tint);
+  transition: border-color 0.15s;
+}
+.voice-card.is-recording { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
 .voice-step {
   margin: 0;
   color: var(--faint);
@@ -42,16 +131,32 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.voice-sentence { margin: 6px 0 0; max-width: 34em; font-size: 22px; font-weight: 600; line-height: 1.45; letter-spacing: -0.01em; }
-.voice .actions { margin-top: 18px; }
-.voice .actions:first-child { margin-top: 0; }
-.voice-status { display: inline-flex; align-items: center; gap: 9px; }
-.voice-status.recording, .voice-status.done, .voice-status.saved { color: var(--text); font-weight: 600; }
-.voice-status.recording::before, .voice-status.done::before, .voice-status.saved::before {
+.voice-sentence { margin: 8px 0 0; font-size: 21px; font-weight: 600; line-height: 1.45; letter-spacing: -0.01em; }
+.voice-done { display: flex; align-items: center; gap: 10px; margin: 4px 0; font-size: 15px; font-weight: 550; }
+.voice-done.saved::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent);
+}
+
+.modal-foot {
+  margin-top: 0;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+}
+.modal-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.voice-status { display: inline-flex; flex: 1 1 200px; align-items: center; gap: 9px; min-width: 0; }
+.voice-status.recording, .voice-status.saved { color: var(--text); font-weight: 600; }
+.voice-status.recording::before, .voice-status.saved::before {
   content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%;
 }
 .voice-status.recording::before { background: var(--danger); animation: recording 1.4s ease-in-out infinite; }
-.voice-status.done::before, .voice-status.saved::before {
+.voice-status.saved::before {
   background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent);
 }
 .voice-status.retry { color: var(--warn); }
@@ -61,10 +166,17 @@
 /* ---------- small screens ---------- */
 
 @media (max-width: 760px) {
-  .voice { padding: 16px; }
-  .voice-sentence { font-size: 19px; }
+  .people-head { padding: 14px 18px; }
+  .people-body { padding: 6px 18px 10px; }
+  .modal-backdrop { padding: 14px; }
+  .modal-head { padding: 14px 16px; }
+  .modal-body { padding: 16px; }
+  .voice-card { padding: 14px 16px; }
+  .voice-sentence { font-size: 18.5px; }
+  .modal-foot { padding: 12px 16px 16px; }
 }
 @media (max-width: 640px) {
+  .person-form { padding: 14px 16px; }
   .person-form .fields--compact { grid-template-columns: 1fr; }
 }
 /* Memory makes four tabs, which on a phone fit only in the brand mark's room (measured down to 360px). */
