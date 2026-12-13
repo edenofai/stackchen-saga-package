@@ -24,12 +24,11 @@ from stackchan.local import Local, Speech, search as local_search, speaker
 from stackchan.local.sentences import split
 from stackchan.local.speech import kokoro_voice
 from stackchan.local.vad import Endpointer, FRAME_BYTES as VAD_FRAME
-from stackchan.memory import People
 from stackchan.realtime import Realtime
 from stackchan.server import make_app
 from stackchan.settings import settings
 from stackchan.tools import HEAD, NATIVE_GESTURES
-from support import make_prompts
+from support import make_people, make_prompts
 
 
 def unstamped(text):
@@ -116,8 +115,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(self.saved(base_url=self.base_url, model="test-model", reasoning="low",
                                      web_search="duckduckgo"))
         self.prompts = make_prompts(self)
-        self.people = People(":memory:")
-        self.addCleanup(self.people.close)
+        self.people = make_people(self)
         self.backend = Local(self.speech, self.prompts, self.memory, self.people)
         self.client = TestClient(TestServer(make_app("robot-secret", self.backend)))
         await self.client.start_server()
@@ -801,8 +799,7 @@ class PartsTest(unittest.TestCase):
 
     def test_cli_defaults_to_local_and_uses_realtime_with_flag(self):
         prompts = make_prompts(self)
-        people = People(":memory:")
-        self.addCleanup(people.close)
+        people = make_people(self)
         parser = mock.Mock()
         parser.error.side_effect = SystemExit(2)
 

@@ -15,10 +15,9 @@ from stackchan.audio import FRAME_BYTES
 from stackchan.device import Device
 from stackchan.local.backend import Conversation as LocalConversation
 from stackchan.local.vad import FRAME_BYTES as VAD_FRAME
-from stackchan.memory import People
 from stackchan.realtime import Conversation as RealtimeConversation
 from stackchan.tools import NATIVE_GESTURES, Toolbox
-from support import make_prompts
+from support import make_people, make_prompts
 from test_local import FakeSpeech, call, sse, unstamped
 
 
@@ -38,8 +37,7 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
         device.call_tool = mock.AsyncMock(return_value={"state": "done"})
         speech = FakeSpeech()
         speech.transcripts = list(transcripts)
-        people = People(":memory:")
-        self.addCleanup(people.close)
+        people = make_people(self)
         async with (asyncio.timeout(5), AsyncSqliteSaver.from_conn_string(":memory:") as memory,
                     httpx.AsyncClient(transport=httpx.MockTransport(completion)) as client):
             chat = ChatOpenAI(model="test-model", api_key="test-key", http_async_client=client)

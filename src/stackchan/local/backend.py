@@ -255,7 +255,7 @@ class Conversation:
         vector = await self.backend.speech.voiceprint(pcm)
         return (None, False) if vector is None else speaker.identify(vector, names, voices)
 
-    async def think(self, text, language, voiced, name=None, sure=False):
+    async def think(self, text, language, voiced, name, sure):
         """Run the agent for one turn, voicing each finished model message or, in its place, its speak() text.
         Once a message calls stay_quiet, nothing more is voiced this turn."""
         speech, lines = self.backend.speech, asyncio.Queue()

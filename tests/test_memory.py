@@ -12,9 +12,8 @@ from stackchan.device import Device
 from stackchan.local import Local, speaker
 from stackchan.local.backend import Conversation
 from stackchan.local.vad import FRAME_BYTES as VAD_FRAME
-from stackchan.memory import People
 from stackchan.prompts import heard, with_people
-from support import make_prompts
+from support import make_people, make_prompts
 from test_local import FakeSpeech, sse
 
 
@@ -25,8 +24,7 @@ def unit(*values):
 
 class PeopleTest(unittest.TestCase):
     def setUp(self):
-        self.people = People(":memory:")
-        self.addCleanup(self.people.close)
+        self.people = make_people(self)
 
     def test_add_update_delete(self):
         jeffrey = self.people.add("  Jeffrey ", "Built StackChan.\n  Likes   tea.")
@@ -160,8 +158,7 @@ class LocalRecognitionTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(client.aclose)
         self.chat = ChatOpenAI(model="test-model", api_key="test-key", http_async_client=client)
         self.speech = FakeSpeech()
-        self.people = People(":memory:")
-        self.addCleanup(self.people.close)
+        self.people = make_people(self)
         self.backend = Local(self.speech, make_prompts(self), ":memory:", self.people)
         await self.backend.start()
         self.addAsyncCleanup(self.backend.stop)

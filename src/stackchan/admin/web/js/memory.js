@@ -51,13 +51,15 @@ export function render() {
   drawPeople();
 }
 
+const inPanel = () => Boolean(document.getElementById("voice")?.contains(document.activeElement));
+
 // Redraws the list, keeping focus on the control that had it. focusPanel moves focus into the recording panel.
 function drawPeople(focusPanel = false) {
   const box = document.getElementById("people");
   if (!box || !showing("memory")) return;
   const active = document.activeElement;
   const focusId = box.contains(active) ? active.id : "";
-  focusPanel ||= Boolean(document.getElementById("voice")?.contains(active));
+  focusPanel ||= inPanel();
   put(box, people.length || editing === "new"
     ? h("ul", { class: "people" }, editing === "new" ? h("li", { class: "person" }, personForm()) : null,
         people.map(personItem))
@@ -145,7 +147,7 @@ async function remove(person) {
 
 async function refresh() {
   try {
-    ({ people, recording } = await get(`${API}/people`));
+    await load();
   } catch (error) { failed(error); return; }
   drawPeople();
 }
@@ -175,7 +177,7 @@ function endRun() {
 }
 
 // focus: move focus to the panel's main button, as when the button that had it is replaced.
-function drawPanel(focus = Boolean(document.getElementById("voice")?.contains(document.activeElement))) {
+function drawPanel(focus = inPanel()) {
   const box = document.getElementById("voice");
   if (!box || !run) return;
   const { name, replaces, step, phase, message } = run;

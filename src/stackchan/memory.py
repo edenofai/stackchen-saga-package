@@ -44,10 +44,12 @@ class People:
 
     def update(self, person_id, name, notes):
         """Rename someone or change their notes; returns them, or None if there is no such person."""
-        name, notes = self.checked(name, notes, person_id)
-        if not self.write("UPDATE people SET name = ?, notes = ? WHERE id = ?", name, notes, person_id).rowcount:
+        person = self.get(person_id)
+        if person is None:  # before the name is checked, so someone deleted isn't reported as a clash of names
             return None
-        return self.get(person_id)
+        name, notes = self.checked(name, notes, person_id)
+        self.write("UPDATE people SET name = ?, notes = ? WHERE id = ?", name, notes, person_id)
+        return {**person, "name": name, "notes": notes}
 
     def delete(self, person_id):
         return self.write("DELETE FROM people WHERE id = ?", person_id).rowcount > 0
@@ -60,9 +62,9 @@ class People:
         voice = np.asarray(vector, np.float32)
         if row["voice"] is not None:
             voice = voice + np.frombuffer(row["voice"], np.float32)
-        self.write("UPDATE people SET voice = ?, samples = ? WHERE id = ?", voice.tobytes(), row["samples"] + 1,
-                   person_id)
-        return row["samples"] + 1
+        samples = row["samples"] + 1
+        self.write("UPDATE people SET voice = ?, samples = ? WHERE id = ?", voice.tobytes(), samples, person_id)
+        return samples
 
     def clear_voice(self, person_id):
         return self.write("UPDATE people SET voice = NULL, samples = 0 WHERE id = ?", person_id).rowcount > 0

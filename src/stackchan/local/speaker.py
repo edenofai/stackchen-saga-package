@@ -57,14 +57,12 @@ class Sampler:
 
     def take(self, pcm):
         """Hand an utterance to a waiting next(); False if nothing waits for one."""
-        if self.waiter is None or self.waiter.done():
+        waiter, self.waiter = self.waiter, None
+        if waiter is None or waiter.done():  # done: timed out or cancelled, and next() has yet to run again
             return False
-        self.waiter.set_result(pcm)
-        self.waiter = None
+        waiter.set_result(pcm)
         return True
 
     def stop(self):
         """End a waiting next(), which returns None."""
-        if self.waiter is not None and not self.waiter.done():
-            self.waiter.set_result(None)
-        self.waiter = None
+        self.take(None)
