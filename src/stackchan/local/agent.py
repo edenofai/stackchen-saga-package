@@ -1,13 +1,15 @@
 """The local agent: LangChain on an OpenAI-compatible server, with a running summary and the latest photo."""
 
 import contextlib
+import itertools
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
+from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 
 from .. import llm
+from ..tools import ANSWERED_TOOLS
 
 
 SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keeping the last messages word for word
@@ -53,10 +55,25 @@ class Photo(AgentMiddleware):
         return await handler(request)
 
 
+class EndAfterSpeak(AgentMiddleware):
+    """End the turn once speak() has given the reply, unless a lookup or photo still needs an answer.
+
+    Asked again, the model restates the words it just spoke, and StackChan would say them twice."""
+
+    @hook_config(can_jump_to=["end"])
+    async def abefore_model(self, state, runtime):
+        results = list(itertools.takewhile(lambda m: isinstance(m, ToolMessage), reversed(state["messages"])))
+        spoke = any(result.name == "speak" and result.status != "error" for result in results)
+        if spoke and not any(result.name in ANSWERED_TOOLS for result in results):
+            return {"jump_to": "end"}
+        return None
+
+
 def build(model, toolbox, photo, system_prompt, memory, summary):
     # Building is ~1 ms, so each turn gets an agent with whatever tools the robot has reported.
+    # EndAfterSpeak goes first so that a finished turn ends before the summary check.
     return create_agent(model, toolbox.langchain_tools(spoken=True), system_prompt=system_prompt,
-                        middleware=[photo, summary], checkpointer=memory)
+                        middleware=[EndAfterSpeak(), photo, summary], checkpointer=memory)
 
 
 async def close_interrupted_calls(agent, config):

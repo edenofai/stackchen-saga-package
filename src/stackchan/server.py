@@ -157,7 +157,8 @@ def make_app(token, backend, admin=None):
     async def stop(app):
         await backend.stop()
 
-    app = web.Application()
+    # A disconnected console must release its wait for the robot's next utterance.
+    app = web.Application(handler_args={"handler_cancellation": True})
     app.on_startup.append(start)
     app.on_shutdown.append(hang_up)
     app.on_cleanup.append(stop)

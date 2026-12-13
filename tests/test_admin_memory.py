@@ -2,7 +2,7 @@ import asyncio
 import unittest
 
 import numpy as np
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp import ClientSession, web
 
 from stackchan.admin import Admin
 from stackchan.server import make_app
@@ -23,10 +23,12 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         self.client = await self.serve(self.listener)
 
     async def serve(self, backend):
-        client = TestClient(TestServer(make_app("robot-secret", backend, Admin(self.prompts, self.people))))
-        await client.start_server()
-        self.addAsyncCleanup(client.close)
-        return client
+        # TestServer enables disconnect cancellation even when the bridge hasn't opted in.
+        runner = web.AppRunner(make_app("robot-secret", backend, Admin(self.prompts, self.people)))
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        return await self.enterAsyncContext(ClientSession(base_url=f"http://127.0.0.1:{runner.addresses[0][1]}"))
 
     async def api(self, method, path, body=None, client=None):
         response = await (client or self.client).request(method, path, json=body, headers=AUTH)
@@ -112,6 +114,17 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(body["error"])
         self.assertEqual(self.people.get(anna)["samples"], 0)
         self.assertEqual(await self.api("DELETE", LISTENING), (200, {}))  # nothing to stop
+
+    async def test_disconnect_cancels_recording_without_a_stop_request(self):
+        anna = await self.add("Anna")
+        request = await self.recording(anna)
+        self.addCleanup(self.listener.stop_listening)
+        request.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await request
+        await asyncio.wait([self.listener.heard], timeout=2)
+        self.assertTrue(self.listener.heard.cancelled())
+        self.assertEqual(self.people.get(anna)["samples"], 0)
 
     async def test_person_deleted_while_listening(self):
         self.assertEqual((await self.api("POST", f"{PEOPLE}/99/voice"))[0], 404)

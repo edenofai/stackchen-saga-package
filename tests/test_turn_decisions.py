@@ -59,12 +59,11 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
             sse({"content": ""}),
             sse(call("speak", {"text": "Which city?"}), call("express", {"gesture": "nod"}, index=1),
                 finish="tool_calls"),
-            sse({"content": ""}),
             sse({"content": "Shanghai, got it."}),
         ]
         turns = await self.run_turns(transcripts, replies)
 
-        self.assertEqual(len(turns.requests), 5)
+        self.assertEqual(len(turns.requests), 4)
         self.assertEqual(replies, [])
         tools = [tool["function"]["name"] for tool in turns.requests[0]["tools"]]
         self.assertEqual(tools[-2:], ["speak", "stay_quiet"])
@@ -105,14 +104,23 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_stay_quiet_wins_when_both_voice_tools_are_called(self):
         replies = [sse(call("speak", {"text": "Sure."}), call("express", {"gesture": "nod"}, index=1),
-                       call("stay_quiet", {}, index=2), finish="tool_calls"),
-                   sse(call("speak", {"text": "I nodded."}, call_id="call-speak-again"), finish="tool_calls"),
-                   sse({"content": ""})]
+                       call("stay_quiet", {}, index=2), finish="tool_calls")]
         turns = await self.run_turns(["Nod."], replies)
-        self.assertEqual(len(turns.requests), 3)
+        self.assertEqual(len(turns.requests), 1)
         self.assertEqual((turns.events, turns.frames, turns.spoken), ([], 0, []))
         turns.robot_calls.assert_awaited_once()
         self.assertEqual(turns.robot_calls.await_args.args, (NATIVE_GESTURES["nod"],))
+
+    async def test_speak_ends_the_turn_so_its_words_are_said_once(self):
+        # The bridge's log: asked again after speak(), the model restated the words it had just spoken.
+        words = "Got it — one take only from now on."
+        replies = [sse(call("express", {"gesture": "nod"}), finish="tool_calls"),
+                   sse(call("speak", {"text": words}), finish="tool_calls"),
+                   sse({"content": f"\n{words}"})]
+        turns = await self.run_turns(["Stop speaking twice."], replies)
+        self.assertEqual(len(turns.requests), 2)
+        self.assertEqual(turns.spoken, [(words, "english")])
+        self.assertEqual(turns.history[-1].name, "speak")  # memory keeps what was said, and no restatement
 
     async def test_speak_does_not_end_a_turn_with_a_search(self):
         replies = [sse(call("speak", {"text": "Let me check."}),

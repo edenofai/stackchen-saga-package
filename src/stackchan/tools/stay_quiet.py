@@ -9,7 +9,7 @@ from ._base import NoArgs
 async def stay_quiet() -> dict:
     """
     use this to stay silent.
-    Either the words are not directed to you, 
+    Either the user is not addressing you, 
     or a silent response fits better.
     """
     return {"success": True, "message": "You are staying silent."}
