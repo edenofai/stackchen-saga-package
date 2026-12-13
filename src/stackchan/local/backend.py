@@ -216,7 +216,9 @@ class Conversation:
                 if not text:
                     logging.info("Heard no words in %.1fs of audio", len(utterance) / 2 / RATE)
                     return
-                logging.info("Heard (%s, ASR %.2fs): %s", language or "?", time.perf_counter() - heard_at, text)
+                # The audio length shows how long the turn stayed open, which "First audio" doesn't count.
+                logging.info("Heard (%s, %.1fs of audio, ASR %.2fs): %s", language or "?", len(utterance) / 2 / RATE,
+                             time.perf_counter() - heard_at, text)
                 name, sure = await self.recognize(utterance)
             self.toolbox.begin_turn()
             voiced = asyncio.Queue()
