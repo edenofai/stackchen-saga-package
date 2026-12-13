@@ -33,6 +33,6 @@
     "gestures": true,
     "take_photo": true,
     "search_web": true,
-    "end_conversation": true
+    "sleep": true
   }
 }

@@ -159,7 +159,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(config["audio"]["input"]["turn_detection"]["create_response"])
             self.assertEqual(config["audio"]["output"]["voice"], "marin")
             initial = {t["name"]: t for t in config["tools"]}
-            self.assertEqual(list(initial), ["express", "end_conversation", "search_web", "stay_quiet"])
+            self.assertEqual(list(initial), ["express", "sleep", "search_web", "stay_quiet"])
             self.assertEqual(set(initial["express"]["parameters"]["properties"]), {"emotion"})
             self.assertEqual(config["instructions"], self.prompts["personality"])
 
@@ -176,7 +176,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             await answer("tools/list", {"tools": [{"name": tool} for tool in NATIVE_GESTURES.values()], "nextCursor": "2"})
             self.assertEqual(await answer("tools/list", {"tools": [{"name": HEAD}]}), {"cursor": "2"})
             refreshed = {t["name"]: t["parameters"] for t in (await self.events.get())["session"]["tools"]}
-            self.assertEqual(list(refreshed), ["express", "end_conversation", "search_web", "turn_head", "stay_quiet"])
+            self.assertEqual(list(refreshed), ["express", "sleep", "search_web", "turn_head", "stay_quiet"])
             self.assertEqual(refreshed["express"]["required"], [])
             self.assertEqual(refreshed["express"]["properties"]["gesture"]["enum"], ["nod", "shake_head"])
             await device.send_json({"type": "listen", "state": "start", "mode": "manual"})

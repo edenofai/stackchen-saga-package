@@ -69,7 +69,7 @@ class Device:
         self._tts_start = 0  # loop time "tts start" was sent
         self._stalls = []  # seconds the device sat quiet waiting for audio
         self._epoch = 0  # stop() bumps this, so a play() that began before it stops sending
-        self.goodbye = False  # end_conversation was called: hang up once StackChan has said goodbye
+        self.goodbye = False  # sleep was called: hang up once StackChan has said goodbye
         self.active_at = asyncio.get_running_loop().time()
 
     def local_now(self):

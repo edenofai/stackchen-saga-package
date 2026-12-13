@@ -284,7 +284,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first["model"], "test-model")  # from the model setting
             self.assertEqual(first["reasoning_effort"], "low")  # from the reasoning setting
             self.assertEqual([t["function"]["name"] for t in first["tools"]],
-                             ["express", "end_conversation", "search_web", "turn_head", "speak", "stay_quiet"])
+                             ["express", "sleep", "search_web", "turn_head", "speak", "stay_quiet"])
             system = first["messages"][0]["content"]
             self.assertEqual(system, self.prompts["personality"])
             # The time goes with what was said, so the system prompt, and the model server's cache, stay the same.
@@ -487,7 +487,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
     async def test_goodbye_ends_the_session(self):
         async with asyncio.timeout(10):
             device, _ = await self.connect([HEAD])
-            self.replies = [sse({"role": "assistant"}, call("end_conversation", {}), finish="tool_calls"),
+            self.replies = [sse({"role": "assistant"}, call("sleep", {}), finish="tool_calls"),
                             sse({"content": "Good night!"})]
             with mock.patch("stackchan.device.GOODBYE", 0.2):
                 await self.say(device, "Go to sleep.")

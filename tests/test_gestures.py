@@ -137,7 +137,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_arguments_and_missing_gestures_send_nothing(self):
         self.device.send = AsyncMock()
-        for tool in ("express", "end_conversation"):
+        for tool in ("express", "sleep"):
             result, _ = await self.toolbox.call(tool, "[]")
             self.assertIn("error", result)
         self.device.tools = {NATIVE_GESTURES["shake_head"]}

@@ -84,12 +84,12 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         })
 
     async def test_disabled_tools_are_omitted_and_reject_calls(self):
-        enabled = Tools(search_web=False, take_photo=False, end_conversation=False)
+        enabled = Tools(search_web=False, take_photo=False, sleep=False)
         toolbox = Toolbox(self.device, self.search, enabled=enabled)
         names = [tool.name for tool in toolbox.langchain_tools()]
         self.assertEqual(names, ["express", "turn_head", "stay_quiet"])
 
-        for name, args in (("search_web", '{"query":"hi"}'), ("take_photo", "{}"), ("end_conversation", "{}")):
+        for name, args in (("search_web", '{"query":"hi"}'), ("take_photo", "{}"), ("sleep", "{}")):
             result, _ = await toolbox.call(name, args)
             self.assertIn("error", result)
         self.search.assert_not_awaited()

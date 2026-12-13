@@ -17,7 +17,7 @@ Saga works in two halves: the **bridge** on your Mac (which also works with stoc
 - **Local on Apple Silicon, or OpenAI Realtime.** Runs Qwen3-ASR, Kokoro TTS (with per-language voices across six languages), and any OpenAI-compatible servers.
 - **Speaker recognition and people memory.** In Local mode, on-device ECAPA-TDNN voiceprints let StackChan tell who is speaking and pair their voice with notes you keep in the console. Voices are recorded through StackChan’s own mic, and only voiceprints (never audio) are stored.
 - **Persistent conversation memory.** Local mode saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
-- **Vision, web search, and robot tools.** Both modes share toggleable tools for on-demand in-memory camera photos, live web search, head turns, gestures, and polite goodbyes that re-center the head and close idle sessions.
+- **Vision, web search, and robot tools.** Both modes share toggleable tools for on-demand in-memory camera photos, live web search, head turns, gestures, and sleep, which says goodbye, re-centers the head, and closes the session.
 - **Built-in web admin console.** Open `/admin` to monitor robot connection, battery, Wi-Fi, and live logs; edit prompts and inspect the assembled system prompt and tools; manage people and record voices; and tune servers, models, voices, speech bubbles, and tools live.
 
 ### Driven by the firmware

@@ -178,10 +178,10 @@
           "title": "Web search",
           "type": "boolean"
         },
-        "end_conversation": {
+        "sleep": {
           "default": true,
-          "description": "End the session after StackChan says goodbye.",
-          "title": "End conversation",
+          "description": "Close the session when told goodbye, so StackChan can fall asleep.",
+          "title": "Sleep",
           "type": "boolean"
         }
       },

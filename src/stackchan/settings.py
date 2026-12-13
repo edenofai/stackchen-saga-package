@@ -109,8 +109,8 @@ class Tools(Section):
                              description="Capture a photo with StackChan's camera.")
     search_web: bool = Field(True, strict=True, title="Web search",
                              description="Look up current public facts online.")
-    end_conversation: bool = Field(True, strict=True, title="End conversation",
-                                   description="End the session after StackChan says goodbye.")
+    sleep: bool = Field(True, strict=True, title="Sleep",
+                        description="Close the session when told goodbye, so StackChan can fall asleep.")
 
 
 class Settings(Section):

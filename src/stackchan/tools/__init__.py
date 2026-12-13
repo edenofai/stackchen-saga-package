@@ -12,10 +12,10 @@ from ..settings import Invalid, Tools, problems
 from ._base import ToolContext, ToolEntry, tool_schema
 from ._head import HEAD, NATIVE_GESTURES, HeadController
 from .camera import make_take_photo
-from .conversation import make_end_conversation
 from .express import make_express
 from .head import make_turn_head
 from .search import make_search_web
+from .sleep import make_sleep
 from .speak import speak
 from .stay_quiet import stay_quiet
 
@@ -23,7 +23,7 @@ from .stay_quiet import stay_quiet
 # Tools with fixed schemas, each under its switch in settings.tools (turn_head's is "look"). The expression schema
 # depends on both settings and firmware capabilities.
 REGISTRY: tuple[ToolEntry, ...] = (
-    ToolEntry("end_conversation", make_end_conversation),
+    ToolEntry("sleep", make_sleep),
     ToolEntry("search_web", make_search_web, needs_search=True),
     ToolEntry("look", make_turn_head, device_tool=HEAD),
     ToolEntry("take_photo", make_take_photo, device_tool=CAMERA),

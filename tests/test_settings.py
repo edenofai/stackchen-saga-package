@@ -124,7 +124,7 @@ class SettingsTest(unittest.TestCase):
         loaded = config.validate(data)
         self.assertEqual(loaded.tools.model_dump(), {
             "show_emotion": True, "look": True, "gestures": True,
-            "take_photo": True, "search_web": True, "end_conversation": True,
+            "take_photo": True, "search_web": True, "sleep": True,
         })
         with self.assertRaises(Invalid):
             config.validate({**data, "tools": {"gestures": "yes"}})
