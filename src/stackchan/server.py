@@ -40,7 +40,7 @@ def make_app(token, backend, admin=None):
         device = active.get(robot)
 
         def busy():
-            return device and (device.speaking or device.goodbye or device.turn_busy()
+            return device and (device.speaking or device.sleep or device.turn_busy()
                                or asyncio.get_running_loop().time() - device.active_at < 3)
 
         if robot in preparing or busy():

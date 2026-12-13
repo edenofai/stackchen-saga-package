@@ -12,7 +12,7 @@ def make_sleep(ctx: ToolContext) -> BaseTool:
         Use this to enter sleep mode when the user
         says goodbye or asks you to shutdown or sleep.
         """
-        ctx.device.goodbye = True
+        ctx.device.sleep = True
         ctx.device.note_activity()  # the goodbye may come in a follow-up reply
         return {"success": True, "message": "You are entering sleep mode."}
 

@@ -27,7 +27,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             rpc=AsyncMock(return_value={"moved": True}),
             send=AsyncMock(),
             note_activity=lambda: None,
-            goodbye=False,
+            sleep=False,
             camera=SimpleNamespace(take_photo=AsyncMock(return_value=b"jpeg-bytes")),
         )
         self.search = AsyncMock(return_value={"answer": "Sunny.", "sources": []})
@@ -94,7 +94,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("error", result)
         self.search.assert_not_awaited()
         self.device.camera.take_photo.assert_not_awaited()
-        self.assertFalse(self.device.goodbye)
+        self.assertFalse(self.device.sleep)
 
     async def test_validation_errors_report_invalid_fields(self):
         toolbox = Toolbox(self.device, self.search)

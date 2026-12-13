@@ -458,7 +458,7 @@ class PacingTest(unittest.IsolatedAsyncioTestCase):
     async def test_goodbye_waits_for_the_requested_reply(self):
         socket = mock.AsyncMock()
         device = Device(socket, {"version": 3}, "http://bridge/vision")
-        device.goodbye = True
+        device.sleep = True
         pending = True
         device.turn_busy = lambda: pending
         with mock.patch("stackchan.device.GOODBYE", 0):

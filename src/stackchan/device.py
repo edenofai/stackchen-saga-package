@@ -69,7 +69,7 @@ class Device:
         self._tts_start = 0  # loop time "tts start" was sent
         self._stalls = []  # seconds the device sat quiet waiting for audio
         self._epoch = 0  # stop() bumps this, so a play() that began before it stops sending
-        self.goodbye = False  # sleep was called: hang up once StackChan has said goodbye
+        self.sleep = False  # the sleep tool was called: hang up once StackChan has said goodbye
         self.active_at = asyncio.get_running_loop().time()
 
     def local_now(self):
@@ -84,10 +84,10 @@ class Device:
         """Close the session after the goodbye, or once nobody has spoken for IDLE seconds."""
         loop = asyncio.get_running_loop()
         while True:
-            while (self.speaking or (self.goodbye and self.turn_busy())
-                   or loop.time() - self.active_at < (GOODBYE if self.goodbye else IDLE)):
+            while (self.speaking or (self.sleep and self.turn_busy())
+                   or loop.time() - self.active_at < (GOODBYE if self.sleep else IDLE)):
                 await asyncio.sleep(0.5)
-            if not self.goodbye or HEAD not in self.tools:
+            if not self.sleep or HEAD not in self.tools:
                 break
             # Centering the head takes a moment; if someone spoke or a reply started meanwhile, wait again.
             quiet_since = self.active_at
@@ -97,7 +97,7 @@ class Device:
                 logging.warning("Could not center the head after goodbye: %r", exc)
             if not self.speaking and not self.turn_busy() and self.active_at == quiet_since:
                 break
-        logging.info("Ending the conversation %s", "after goodbye" if self.goodbye else f"after {IDLE} s of quiet")
+        logging.info("Ending the conversation %s", "after goodbye" if self.sleep else f"after {IDLE} s of quiet")
         await self.ws.close()
 
     async def send(self, kind, **fields):
