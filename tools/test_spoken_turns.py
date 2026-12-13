@@ -18,6 +18,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from stackchan.local import Local, Speech
 from stackchan.local.backend import Conversation
 from stackchan.local.vad import RATE as MIC_RATE
+from stackchan.memory import People
 from stackchan.prompts import Prompts
 from stackchan.server import make_app
 from stackchan.settings import settings
@@ -141,7 +142,7 @@ async def main(voice):
         clips = [speech_clip(text, folder / f"{index}.aiff", voice) for index, (_, text, _) in enumerate(CASES)]
         speech = Speech(settings.path("models"))
         try:
-            await run_cases(Local(speech, prompts, folder / "memory.sqlite"), clips)
+            await run_cases(Local(speech, prompts, folder / "memory.sqlite", People(":memory:")), clips)
         finally:
             speech.pool.shutdown()
 

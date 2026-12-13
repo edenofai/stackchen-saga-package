@@ -49,6 +49,24 @@ def stamped(text, when):
     return f"[Local time: {local_time(when)}]\n{text}"
 
 
+def heard(text, name=None, sure=False):
+    """What was said, and who said it when their voice matched someone in Memory."""
+    if name and sure:
+        return f"Heard from {name}: {text}"
+    if name:
+        return f"Heard from someone who sounds like {name}: {text}"
+    return f"Heard: {text}"
+
+
+def with_people(instructions, people):
+    """The system prompt with the people in Memory, as People.all() lists them."""
+    if not people:
+        return instructions
+    lines = [f"- {person['name']}: {person['notes']}" if person["notes"] else f"- {person['name']}"
+             for person in people]
+    return f"{instructions}\n\nPeople you know:\n" + "\n".join(lines)
+
+
 def check(prompt, text):
     """Return the reasons text cannot replace prompt, if any."""
     if not text.strip():

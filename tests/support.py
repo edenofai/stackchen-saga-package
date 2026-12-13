@@ -1,10 +1,12 @@
-"""Shared test helpers: a stand-in backend, and temp copies of the shipped prompts and settings, so tests never edit
-the real ones."""
+"""Shared test helpers: stand-in backends, an empty People store, and temp copies of the shipped prompts and settings,
+so tests never edit the real ones."""
 
+import asyncio
 import shutil
 import tempfile
 from pathlib import Path
 
+from stackchan.memory import People
 from stackchan.prompts import Prompts
 from stackchan.status import row
 
@@ -29,6 +31,40 @@ class Backend:
 
     async def describe(self):
         return [row("Mode", "Test")]
+
+
+class Listener(Backend):
+    """Records voices as Local does: voice_sample() waits until the test calls hear(), or until stop_listening()."""
+
+    def __init__(self):
+        self.waiting = asyncio.Event()  # set while voice_sample() waits
+        self.heard = None
+
+    async def voice_sample(self):
+        self.heard = asyncio.get_running_loop().create_future()
+        self.waiting.set()
+        try:
+            return await self.heard
+        finally:
+            self.waiting.clear()
+
+    def hear(self, result):
+        """End the wait with a voiceprint, or with an exception for voice_sample() to raise."""
+        if isinstance(result, BaseException):
+            self.heard.set_exception(result)
+        else:
+            self.heard.set_result(result)
+
+    def stop_listening(self):
+        if self.heard is not None and not self.heard.done():
+            self.heard.set_result(None)
+
+
+def make_people(test):
+    """An empty People store, in memory."""
+    people = People(":memory:")
+    test.addCleanup(people.close)
+    return people
 
 
 def temp_folder(test):

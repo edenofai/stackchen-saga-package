@@ -4,7 +4,7 @@
 
 **Saga package** upgrades StackChan 1.6.2 with custom ESP32-S3 firmware, a bridge for **AI.AGENT**, and a new admin control plane.
 
-The bridge runs Qwen3-ASR, Kokoro TTS, and SQLite memory on Apple Silicon. Use an OpenAI-compatible model server such as LM Studio, Ollama, or oMLX for local reasoning and vision, or pass `--realtime` to stream the conversation through OpenAI Realtime. 
+The bridge runs Qwen3-ASR, Kokoro TTS, voice recognition, and SQLite memory on Apple Silicon. Use an OpenAI-compatible model server such as LM Studio, Ollama, or oMLX for local reasoning and vision, or pass `--realtime` to stream the conversation through OpenAI Realtime. 
 
 
 
@@ -66,7 +66,7 @@ Start the model server, then set **Base URL** under **Local agent** in the [cons
 uv run --locked --env-file .env stackchan
 ```
 
-The first start downloads any missing speech models to `models/` and warms them up. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16)
+The first start downloads any missing speech models to `models/` and warms them up. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16) · [ECAPA-TDNN voice weights](https://huggingface.co/aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX)
 
 #### OpenAI Realtime
 
@@ -114,6 +114,8 @@ With the current Saga firmware, an awake **AI.AGENT** warns once at **20%, 10%, 
 
 In local mode, `memory.sqlite` keeps conversation history per robot. Reconnect within five minutes to resume the conversation. After five minutes disconnected, the bridge starts a fresh conversation and retains the earlier history in SQLite.
 
+Local mode can also tell who is speaking. Add people and record their voices on the console’s **Memory** page. What StackChan hears then reaches the model as `Heard from Jeffrey: …` when the voice clearly matches, `Heard from someone who sounds like Jeffrey: …` when it probably does, and `Heard: …` otherwise, including replies too short to judge. Recognition is a convenience, not a lock: a recording of someone’s voice passes. `people.sqlite` keeps each person’s name, notes, and voiceprint, and never the audio.
+
 ### Chapter 5. Tune StackChan
 
 The bridge serves a console that shows how StackChan is doing and edits its prompts and settings. Start the bridge, open `http://127.0.0.1:12800/admin`, and enter `STACKCHAN_TOKEN`. The bridge prints this address when it starts. From another device, use your Mac’s LAN address. Opening `/admin#token=<STACKCHAN_TOKEN>` signs in directly.
@@ -126,13 +128,15 @@ The bridge serves a console that shows how StackChan is doing and edits its prom
 
   ![StackChan console with the Personality editor open and the Full system prompt option under Review.](docs/screenshots/console-prompts.webp)
 
+- **Memory** lists the people StackChan knows. Each has a name and notes, which Local mode adds to the system prompt from the next conversation. **Record voice** teaches StackChan a voice through its own microphone, so samples sound the way it will hear that person later: wake StackChan, wait for its greeting, press **Start**, and read the five sentences aloud to it in any language. StackChan stays quiet while it records. Recording again replaces the voice. In Realtime mode you can edit people, but voices aren’t recorded or recognised.
+
 - **Settings** edits `settings.json`, including the server address, the local model server’s base URL, models, voices, and under **Local agent**, reasoning and **Web search** (DuckDuckGo by default; Tavily requires `TAVILY_API_KEY` in `.env` and is disabled without it). Under **Local speech**, enable **Show speech bubble** to display each sentence on StackChan’s screen as it speaks. The bubble is off by default. Robot timings and head limits stay in the code. Saved settings apply from StackChan’s next conversation. The server address and the speech models apply when the bridge restarts. You can also edit the file by hand, and restart the bridge to apply it. VS Code shows each setting’s description from `settings.schema.json`.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from somewhere else. [Settings](settings.json) · [Prompts](prompts/)
 
 ## For contributors
 
-The bridge connects StackChan to the Local and Realtime backends. Both backends share the same device tools and `stay_quiet()`, which keeps StackChan silent when speech isn’t meant for it. Local also offers `speak()`; Realtime speaks natively. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [Console](src/stackchan/admin/)
+The bridge connects StackChan to the Local and Realtime backends. Both backends share the same device tools and `stay_quiet()`, which keeps StackChan silent when speech isn’t meant for it. Local also offers `speak()`; Realtime speaks natively. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [People](src/stackchan/memory.py) · [Console](src/stackchan/admin/)
 
 Run the bridge tests on an Apple Silicon Mac without a robot, models, or API credits.
 

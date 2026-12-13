@@ -20,10 +20,11 @@ import opuslib_next as opus
 from stackchan import backend_for, tools, visemes
 from stackchan.audio import FRAME_BYTES, RATE, SAMPLES
 from stackchan.camera import CAMERA
-from stackchan.local import Local, Speech, search as local_search
+from stackchan.local import Local, Speech, search as local_search, speaker
 from stackchan.local.sentences import split
 from stackchan.local.speech import kokoro_voice
 from stackchan.local.vad import Endpointer, FRAME_BYTES as VAD_FRAME
+from stackchan.memory import People
 from stackchan.realtime import Realtime
 from stackchan.server import make_app
 from stackchan.settings import settings
@@ -37,10 +38,11 @@ def unstamped(text):
 
 
 class FakeSpeech:
-    """Stands in for Qwen3-ASR and Kokoro so the pipeline runs without models."""
+    """Stands in for Qwen3-ASR, Kokoro and ECAPA-TDNN so the pipeline runs without models."""
 
     def __init__(self):
         self.transcripts, self.heard, self.spoken = [], [], []
+        self.voice, self.voiceprints = None, []  # the voiceprint every utterance gets, and (PCM bytes, least) asked
         self.ready = {}
         self.cues = [(visemes.REST, SAMPLES * 2)]  # the mouth poses of each sentence's two frames
 
@@ -54,6 +56,10 @@ class FakeSpeech:
     async def synthesize(self, text, language, *, mouth_cues=True):
         self.spoken.append((text, language))
         return bytes(FRAME_BYTES * 2), self.cues if mouth_cues else []
+
+    async def voiceprint(self, pcm, least=speaker.MIN_SPEECH):
+        self.voiceprints.append((len(pcm), least))
+        return self.voice
 
 
 def sse(*deltas, finish="stop"):
@@ -110,7 +116,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(self.saved(base_url=self.base_url, model="test-model", reasoning="low",
                                      web_search="duckduckgo"))
         self.prompts = make_prompts(self)
-        self.backend = Local(self.speech, self.prompts, self.memory)
+        self.people = People(":memory:")
+        self.addCleanup(self.people.close)
+        self.backend = Local(self.speech, self.prompts, self.memory, self.people)
         self.client = TestClient(TestServer(make_app("robot-secret", self.backend)))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
@@ -282,7 +290,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(system, self.prompts["personality"])
             # The time goes with what was said, so the system prompt, and the model server's cache, stay the same.
             self.assertEqual(first["messages"][-1]["content"],
-                             "[Local time: 2026-12-10 12:00AM]\nHello! Look left.")
+                             "[Local time: 2026-12-10 12:00AM]\nHeard: Hello! Look left.")
             self.assertEqual(second["messages"][0]["content"], system)
             results = [(m["role"], json.loads(m["content"])) for m in second["messages"][-2:]]
             self.assertEqual(results, [
@@ -298,9 +306,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await self.reply(device)
             history = [(m["role"], m.get("content")) for m in self.requests[2]["messages"]]
             self.assertEqual(history[0], ("system", system))
-            self.assertIn(("user", "[Local time: 2026-12-10 12:00AM]\nHello! Look left."), history)
+            self.assertIn(("user", "[Local time: 2026-12-10 12:00AM]\nHeard: Hello! Look left."), history)
             self.assertIn(("assistant", "I looked **left**."), history)
-            self.assertEqual(history[-1], ("user", "[Local time: 2026-12-09 11:00AM]\nWhat did I say?"))
+            self.assertEqual(history[-1], ("user", "[Local time: 2026-12-09 11:00AM]\nHeard: What did I say?"))
             await device.close()
 
             # After five minutes away the robot has slept, and it wakes to a blank conversation.
@@ -310,7 +318,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 await self.say(device, "What did I say?")
                 await self.reply(device)
             self.assertEqual([(m["role"], unstamped(m["content"])) for m in self.requests[3]["messages"][1:]],
-                             [("user", "What did I say?")])
+                             [("user", "Heard: What did I say?")])
             await device.close()
 
     async def test_conversation_survives_bridge_restart(self):
@@ -318,7 +326,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             device, _ = await self.connect([])
             await device.close()
             await self.client.close()  # the old bridge exits
-            restarted = Local(self.speech, self.prompts, self.memory)
+            restarted = Local(self.speech, self.prompts, self.memory, self.people)
             await restarted.start()
             self.addAsyncCleanup(restarted.stop)
             self.assertEqual(await restarted.wake("robot-1"), "robot-1#1")
@@ -412,7 +420,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             messages = self.requests[1]["messages"]
             self.assertEqual(messages[-3]["tool_calls"][0]["function"]["name"], "turn_head")
             self.assertEqual((messages[-2]["role"], messages[-2]["content"]), ("tool", "Interrupted by the user."))
-            self.assertEqual((messages[-1]["role"], unstamped(messages[-1]["content"])), ("user", "Never mind."))
+            self.assertEqual((messages[-1]["role"], unstamped(messages[-1]["content"])), ("user", "Heard: Never mind."))
             await device.close()
 
     async def test_abort_mid_batch_keeps_finished_results(self):
@@ -441,7 +449,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             })
             self.assertEqual((photo_result["tool_call_id"], photo_result["content"]),
                              ("call-take_photo", "Interrupted by the user."))
-            self.assertEqual((messages[-1]["role"], unstamped(messages[-1]["content"])), ("user", "Never mind."))
+            self.assertEqual((messages[-1]["role"], unstamped(messages[-1]["content"])), ("user", "Heard: Never mind."))
             await device.close()
 
     async def test_photo_is_shown_but_not_stored(self):
@@ -570,7 +578,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((fallback_row["value"], fallback_row["problem"]), ("DuckDuckGo", True))
             self.assertIn("TAVILY_API_KEY", fallback_row["note"])
             with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):  # a bridge started with the key
-                on_row = {r["label"]: r for r in await Local(self.speech, self.prompts, self.memory).describe()}
+                started = Local(self.speech, self.prompts, self.memory, self.people)
+                on_row = {r["label"]: r for r in await started.describe()}
                 self.assertEqual((on_row["Web search"]["value"], on_row["Web search"]["problem"]), ("Tavily", False))
         self.speech.ready["asr"] = 1.04
         self.assertEqual((await self.backend.describe())[2]["note"], "Loaded in 1.0s")
@@ -698,7 +707,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.speech.heard, [])  # the robot recognized the words, so ASR has nothing to do
             self.assertEqual(self.speech.spoken, [("Hey, what's up?", "english")])
             last = self.requests[0]["messages"][-1]
-            self.assertEqual((last["role"], unstamped(last["content"])), ("user", "Hi, Stack Chan"))
+            self.assertEqual((last["role"], unstamped(last["content"])), ("user", "Heard: Hi, Stack Chan"))
             await device.close()
 
 
@@ -792,18 +801,20 @@ class PartsTest(unittest.TestCase):
 
     def test_cli_defaults_to_local_and_uses_realtime_with_flag(self):
         prompts = make_prompts(self)
+        people = People(":memory:")
+        self.addCleanup(people.close)
         parser = mock.Mock()
         parser.error.side_effect = SystemExit(2)
 
         with mock.patch.dict(os.environ, clear=True):
-            default_backend = backend_for(SimpleNamespace(realtime=False), parser, settings, prompts)
+            default_backend = backend_for(SimpleNamespace(realtime=False), parser, settings, prompts, people)
             self.addCleanup(default_backend.speech.pool.shutdown)
             self.assertIsInstance(default_backend, Local)
             self.assertIsInstance(default_backend.speech, Speech)
             with self.assertRaises(SystemExit):
-                backend_for(SimpleNamespace(realtime=True), parser, settings, prompts)
+                backend_for(SimpleNamespace(realtime=True), parser, settings, prompts, people)
             parser.error.assert_called_once()
 
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=True):
-            realtime_backend = backend_for(SimpleNamespace(realtime=True), parser, settings, prompts)
+            realtime_backend = backend_for(SimpleNamespace(realtime=True), parser, settings, prompts, people)
             self.assertIsInstance(realtime_backend, Realtime)

@@ -1,14 +1,16 @@
-// StackChan console: shows how StackChan and the bridge are doing, and edits prompts/ and settings.json through the
-// bridge's /admin/api. Each page module exports render() and, as it needs them, load() to fetch what it shows before
+// StackChan console: shows how StackChan and the bridge are doing, and edits prompts/, the people StackChan knows and
+// settings.json through the bridge's /admin/api. Each page module exports render() and, as it needs them, load() to
+// fetch what it shows before
 // the console opens, dirty() and save() for unsaved edits, and discard() to drop those edits on log out.
 import { SignedOut, onRefused, setToken } from "./api.js";
 import { hashToken, readToken, showGate } from "./gate.js";
 import * as home from "./home.js";
+import * as memory from "./memory.js";
 import * as prompts from "./prompts.js";
 import * as settings from "./settings.js";
 import { app, h, put } from "./ui.js";
 
-const PAGES = { home, prompts, settings };
+const PAGES = { home, prompts, memory, settings };
 const pages = Object.values(PAGES);
 const tabs = document.querySelector(".tabs");
 const current = () => PAGES[document.body.dataset.tab];

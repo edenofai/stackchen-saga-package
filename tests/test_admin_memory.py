@@ -1,0 +1,146 @@
+import asyncio
+import unittest
+
+import numpy as np
+from aiohttp.test_utils import TestClient, TestServer
+
+from stackchan.admin import Admin
+from stackchan.server import make_app
+from support import Backend, Listener, make_people, make_prompts
+
+
+PEOPLE = "/admin/api/memory/people"
+LISTENING = "/admin/api/memory/listening"
+AUTH = {"Authorization": "Bearer robot-secret"}
+VOICE = np.array([1, 0, 0], np.float32)
+
+
+class MemoryTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.prompts = make_prompts(self)
+        self.people = make_people(self)
+        self.listener = Listener()
+        self.client = await self.serve(self.listener)
+
+    async def serve(self, backend):
+        client = TestClient(TestServer(make_app("robot-secret", backend, Admin(self.prompts, self.people))))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        return client
+
+    async def api(self, method, path, body=None, client=None):
+        response = await (client or self.client).request(method, path, json=body, headers=AUTH)
+        return response.status, await response.json()
+
+    async def add(self, name, notes=""):
+        return (await self.api("POST", PEOPLE, {"name": name, "notes": notes}))[1]["person"]["id"]
+
+    async def recording(self, person_id):
+        """A request for a voice sample, handed back once StackChan listens for it."""
+        request = asyncio.create_task(self.api("POST", f"{PEOPLE}/{person_id}/voice"))
+        await asyncio.wait_for(self.listener.waiting.wait(), 5)
+        return request
+
+    async def test_add_edit_delete(self):
+        self.assertEqual(await self.api("GET", PEOPLE), (200, {"people": [], "recording": True}))
+        status, body = await self.api("POST", PEOPLE, {"name": " Anna ", "notes": "Jeffrey's sister."})
+        self.assertEqual(status, 200)
+        anna = body["person"]
+        self.assertEqual({key: anna[key] for key in ("name", "notes", "samples")},
+                         {"name": "Anna", "notes": "Jeffrey's sister.", "samples": 0})
+        status, body = await self.api("POST", PEOPLE, {"name": "Jeffrey"})  # notes may be left out
+        self.assertEqual((status, body["person"]["notes"]), (200, ""))
+        jeffrey = body["person"]
+        self.assertEqual(await self.api("GET", PEOPLE), (200, {"people": [anna, jeffrey], "recording": True}))
+
+        for bad in ({}, {"name": 3}, {"name": "Bo", "notes": None}):
+            self.assertEqual(await self.api("POST", PEOPLE, bad),
+                             (400, {"error": 'Send the person as {"name": ..., "notes": ...}, both text.'}))
+        self.assertEqual(await self.api("POST", PEOPLE, {"name": "  "}),
+                         (400, {"error": "Give a name of 1 to 40 characters."}))
+        self.assertEqual(await self.api("POST", PEOPLE, {"name": "anna"}),
+                         (400, {"error": "There is already someone called anna."}))
+        response = await self.client.post(PEOPLE, data="{", headers=AUTH)
+        self.assertEqual((response.status, await response.json()), (400, {"error": "Send JSON"}))
+
+        path = f"{PEOPLE}/{anna['id']}"
+        status, body = await self.api("PUT", path, {"name": "Annie", "notes": "Visits on Sundays."})
+        self.assertEqual((status, body), (200, {"person": {**anna, "name": "Annie", "notes": "Visits on Sundays."}}))
+        self.assertEqual(await self.api("PUT", path, {"name": "JEFFREY", "notes": ""}),
+                         (400, {"error": "There is already someone called JEFFREY."}))
+        self.assertEqual((await self.api("PUT", path, {"name": "Annie", "notes": 5}))[0], 400)
+        self.assertEqual(await self.api("DELETE", path), (200, {}))
+        self.assertEqual([person["name"] for person in self.people.all()], ["Jeffrey"])
+
+        gone = (404, {"error": "That person is no longer in Memory. Reload the page."})
+        self.assertEqual(await self.api("DELETE", path), gone)
+        self.assertEqual(await self.api("PUT", path, {"name": "Jeffrey"}), gone)  # not a clash with Jeffrey's name
+        self.assertEqual((await self.client.delete(f"{PEOPLE}/anna", headers=AUTH)).status, 404)
+
+    async def test_record_and_forget_a_voice(self):
+        anna = await self.add("Anna")
+        for samples in (1, 2):
+            request = await self.recording(anna)
+            self.listener.hear(VOICE)
+            self.assertEqual(await request, (200, {"samples": samples}))
+        self.assertEqual(self.people.get(anna)["samples"], 2)
+        self.assertEqual(self.people.voices()[0], ["Anna"])
+
+        self.assertEqual(await self.api("DELETE", f"{PEOPLE}/{anna}/voice"), (200, {}))
+        self.assertEqual(self.people.get(anna)["samples"], 0)
+        self.assertEqual((await self.api("DELETE", f"{PEOPLE}/99/voice"))[0], 404)
+
+    async def test_recording_fails_in_words_the_page_shows(self):
+        anna = await self.add("Anna")
+        request = await self.recording(anna)
+        self.listener.hear(TimeoutError())
+        self.assertEqual(await request,
+                         (504, {"error": "StackChan heard nothing. Wake it, then read the sentence aloud."}))
+
+        too_short = "StackChan heard under 3 seconds of speech. Try a longer sentence."
+        request = await self.recording(anna)
+        self.listener.hear(ValueError(too_short))
+        self.assertEqual(await request, (422, {"error": too_short}))
+        self.assertEqual(self.people.get(anna)["samples"], 0)
+
+    async def test_stop_listening(self):
+        anna = await self.add("Anna")
+        request = await self.recording(anna)
+        self.assertEqual(await self.api("DELETE", LISTENING), (200, {}))
+        status, body = await request
+        self.assertEqual((status, body.get("stopped")), (409, True))
+        self.assertTrue(body["error"])
+        self.assertEqual(self.people.get(anna)["samples"], 0)
+        self.assertEqual(await self.api("DELETE", LISTENING), (200, {}))  # nothing to stop
+
+    async def test_person_deleted_while_listening(self):
+        self.assertEqual((await self.api("POST", f"{PEOPLE}/99/voice"))[0], 404)
+        self.assertIsNone(self.listener.heard)  # answered without listening
+        anna = await self.add("Anna")
+        request = await self.recording(anna)
+        self.assertEqual(await self.api("DELETE", f"{PEOPLE}/{anna}"), (200, {}))
+        self.listener.hear(VOICE)
+        self.assertEqual((await request)[0], 404)
+        self.assertEqual(self.people.all(), [])
+
+    async def test_bridge_that_cannot_record(self):
+        realtime = await self.serve(Backend())
+        anna = await self.add("Anna")
+        status, body = await self.api("GET", PEOPLE, client=realtime)
+        self.assertEqual((status, body["recording"], len(body["people"])), (200, False, 1))
+        status, body = await self.api("POST", f"{PEOPLE}/{anna}/voice", client=realtime)
+        self.assertEqual(status, 409)
+        self.assertIn("Local mode", body["error"])
+        self.assertNotIn("stopped", body)
+        self.assertEqual(await self.api("DELETE", LISTENING, client=realtime), (200, {}))
+
+    async def test_local_preview_names_the_people(self):
+        await self.add("Anna", "Jeffrey's sister.")
+        _, local = await self.api("GET", "/admin/api/preview?backend=local")
+        self.assertEqual(local["system"], "Test prompt\n\nPeople you know:\n- Anna: Jeffrey's sister.")
+        _, realtime = await self.api("GET", "/admin/api/preview?backend=realtime")
+        self.assertEqual(realtime["system"], "Test prompt")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -17,7 +17,7 @@ from stackchan.server import make_app
 from stackchan.settings import SettingsFile, settings
 from stackchan.status import INFO, STATUS, Log, Robots, announce, row
 from stackchan.tools import HEAD
-from support import Backend, copy_settings, make_prompts
+from support import Backend, copy_settings, make_people, make_prompts
 
 
 class AdminTest(unittest.IsolatedAsyncioTestCase):
@@ -27,7 +27,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.log = Log()
         self.running = settings.model_copy(deep=True)  # a save updates it, so each test gets its own
         self.client = TestClient(TestServer(make_app("robot-secret", Backend(), Admin(
-            self.prompts, SettingsFile(self.settings_file), log=self.log, running=self.running))))
+            self.prompts, make_people(self), SettingsFile(self.settings_file), log=self.log, running=self.running))))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
 
@@ -56,11 +56,17 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
                 folder = path.rsplit("/", 1)[0]
                 pending += [f"{folder}/{name}" for name in re.findall(r'from "\./([\w-]+\.js)"', await asset.text())]
         self.assertIn("/admin/js/settings.js", seen)
+        self.assertIn("/admin/js/memory.js", seen)
         self.assertEqual((await self.client.get("/admin/settings.py")).status, 404)
         for method, path in [("GET", "/admin/api/status"), ("GET", "/admin/api/prompts"),
                              ("PUT", "/admin/api/prompts/personality"),
                              ("GET", "/admin/api/preview"), ("GET", "/admin/api/settings"),
-                             ("PUT", "/admin/api/settings"), ("GET", "/admin/api/models")]:
+                             ("PUT", "/admin/api/settings"), ("GET", "/admin/api/models"),
+                             ("GET", "/admin/api/memory/people"), ("POST", "/admin/api/memory/people"),
+                             ("PUT", "/admin/api/memory/people/1"), ("DELETE", "/admin/api/memory/people/1"),
+                             ("POST", "/admin/api/memory/people/1/voice"),
+                             ("DELETE", "/admin/api/memory/people/1/voice"),
+                             ("DELETE", "/admin/api/memory/listening")]:
             for token in ("", "wrong"):
                 self.assertEqual((await self.api(method, path, {}, token=token))[0], 401, (method, path, token))
 

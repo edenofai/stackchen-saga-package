@@ -16,7 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 
 FILE = Path(os.environ.get("STACKCHAN_SETTINGS", "settings.json")).resolve()
 SCHEMA_REF = "./settings.schema.json"
-PATHS = {"prompts": "prompts", "models": "models", "memory": "memory.sqlite"}  # in the folder of settings.json
+# In the folder of settings.json.
+PATHS = {"prompts": "prompts", "models": "models", "memory": "memory.sqlite", "people": "people.sqlite"}
 
 # What the console's dropdowns offer, also listed as examples in settings.schema.json so editors suggest them.
 REALTIME_MODELS = ["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2"]
@@ -128,7 +129,7 @@ class Settings(Section):
     _root: Path = PrivateAttr(default_factory=Path.cwd)
 
     def path(self, name):
-        """prompts, models or memory, in the folder of settings.json."""
+        """prompts, models, memory or people, in the folder of settings.json."""
         return self._root / PATHS[name]
 
     def apply(self, new):

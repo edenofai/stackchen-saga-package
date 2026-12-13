@@ -1,4 +1,4 @@
-"""On-device speech with mlx-audio: Qwen3-ASR transcribes, Kokoro speaks."""
+"""On-device speech with mlx-audio: Qwen3-ASR transcribes, Kokoro speaks, ECAPA-TDNN tells voices apart."""
 
 import asyncio
 import logging
@@ -10,6 +10,7 @@ import numpy as np
 
 from .. import visemes
 from ..settings import settings
+from . import speaker
 from .sentences import HAN
 from .vad import RATE as MIC_RATE
 
@@ -46,7 +47,7 @@ class Speech:
         self.root = Path(root)
         # MLX streams belong to the thread that made them, so every model call runs on one thread.
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="mlx")
-        self.ready = {}  # "asr" and "tts": seconds each took to load and warm up
+        self.ready = {}  # "asr", "tts" and "voice": seconds each took to load and warm up
 
     async def run(self, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(self.pool, fn, *args)
@@ -62,8 +63,13 @@ class Speech:
         """Return 24 kHz PCM and, when requested, mouth cues as (pose, samples) runs."""
         return await self.run(self._synthesize, text, language, mouth_cues)
 
+    async def voiceprint(self, pcm, least=speaker.MIN_SPEECH):
+        """16 kHz int16 PCM -> a unit-length voiceprint of its speech, or None if it holds under least seconds."""
+        return await self.run(self._voiceprint, pcm, least)
+
     def _load(self):
         import jieba
+        from mlx_audio.codec.models.ecapa_tdnn.speaker import EcapaSpeakerEmbeddingExtractor
         from mlx_audio.stt import load as load_asr
         from mlx_audio.tts import load as load_tts
 
@@ -71,6 +77,7 @@ class Speech:
         logging.getLogger("phonemizer").propagate = False
         jieba.setLogLevel(logging.WARNING)  # Kokoro's Mandarin G2P prints its dictionary loading twice otherwise
         asr, tts = local_model(settings.speech.asr, self.root), local_model(settings.speech.tts, self.root)
+        voice = local_model(speaker.MODEL, self.root)
         # Each model is warmed up as it loads, compiling kernels and Kokoro's English and Mandarin G2P, so the first
         # turn is fast.
         started = time.perf_counter()
@@ -82,6 +89,10 @@ class Speech:
         self._synthesize("Hello.", "english")
         self._synthesize("你好。", "chinese")
         self.ready["tts"] = time.perf_counter() - started
+        started = time.perf_counter()
+        self.voice = EcapaSpeakerEmbeddingExtractor.from_pretrained(voice)
+        np.asarray(self.voice.encode(np.zeros(MIC_RATE, np.float32)))
+        self.ready["voice"] = time.perf_counter() - started
 
     def _transcribe(self, pcm):
         audio = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
@@ -89,6 +100,12 @@ class Speech:
         # Qwen3-ASR reports one language per audio chunk, None where it heard no speech.
         languages = result.language if isinstance(result.language, list) else [result.language]
         return result.text.strip(), next((lang for lang in languages if lang), "").lower()
+
+    def _voiceprint(self, pcm, least):
+        audio = speaker.speech_only(pcm)
+        if len(audio) < least * MIC_RATE:
+            return None
+        return np.asarray(self.voice.encode(audio), np.float32)
 
     def _synthesize(self, text, language, mouth_cues=True):
         import mlx.core as mx

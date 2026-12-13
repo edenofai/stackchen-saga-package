@@ -1,6 +1,6 @@
-"""The /admin page: edit prompts and settings in a browser. Its API takes the robot's token as a bearer token."""
+"""The /admin page: edit prompts, settings and the people StackChan knows in a browser. Its API takes the robot's
+token as a bearer token."""
 
-import json
 import os
 import time
 from pathlib import Path
@@ -8,10 +8,12 @@ from pathlib import Path
 from aiohttp import web
 
 from .. import llm
-from ..prompts import REGISTRY
+from ..prompts import REGISTRY, with_people
 from ..settings import Conflict, Invalid, SettingsFile, schema, settings, validate
 from ..status import Log, row
 from ..tools import ALL_DEVICE_TOOLS, tool_specs
+from .http import json_body, problem
+from .memory import Memory
 
 
 WEB = Path(__file__).with_name("web")
@@ -24,9 +26,9 @@ FILES = {**{path.relative_to(WEB).as_posix(): path for path in WEB.rglob("*") if
 
 
 class Admin:
-    def __init__(self, prompts, settings_file=None, log=None, running=None):
-        """running: the settings the bridge runs with, which a save updates."""
-        self.prompts = prompts
+    def __init__(self, prompts, people, settings_file=None, log=None, running=None):
+        """people: the store the Memory tab edits. running: the settings the bridge runs with, which a save updates."""
+        self.prompts, self.people = prompts, people
         self.settings_file = settings_file or SettingsFile()
         self.running = running or settings
         self.log = log or Log()  # main() also hands it every log record
@@ -54,6 +56,7 @@ class Admin:
         app.router.add_get("/admin/api/settings", authorize(self.read_settings))
         app.router.add_put("/admin/api/settings", authorize(self.save_settings))
         app.router.add_get("/admin/api/models", authorize(self.models))
+        Memory(self.people).register(app, authorize, backend)
 
     async def page(self, request):
         return web.FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
@@ -98,7 +101,8 @@ class Admin:
         return saved(lambda if_match: self.prompts.save(name, body["text"], if_match), request)
 
     async def preview(self, request):
-        """The system prompt and tools a backend sends, from the saved prompts, for a robot with the Saga patch."""
+        """The system prompt and tools a backend sends, from the saved prompts and, in Local, the people in Memory,
+        for a robot with the Saga patch."""
         backend = request.query.get("backend", "local")
         if backend not in ("local", "realtime"):
             return problem(400, "backend must be local or realtime")
@@ -106,9 +110,10 @@ class Admin:
         search = request.query["search"] == "1" if "search" in request.query else enabled.search_web
         preview_tools = enabled.model_copy(update={"search_web": search})
         self.prompts.reload()
+        system = self.prompts["personality"]
         return web.json_response({
             "backend": backend, "search": search,
-            "system": self.prompts["personality"],
+            "system": with_people(system, self.people.all()) if backend == "local" else system,
             "tools": tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools, spoken=backend == "local"),
         })
 
@@ -144,18 +149,6 @@ class Admin:
             return web.json_response({"models": [], "error": f"No OpenAI-compatible server answers at {url}. "
                                                             "Check the base URL, or start the server."})
         return web.json_response({"models": listed})
-
-
-async def json_body(request):
-    try:
-        body = await request.json()
-    except ValueError:
-        raise web.HTTPBadRequest(text=json.dumps({"error": "Send JSON"}), content_type="application/json") from None
-    return body if isinstance(body, dict) else {}
-
-
-def problem(status, error, **fields):
-    return web.json_response({"error": error, **fields}, status=status)
 
 
 def saved(save, request):

@@ -13,6 +13,8 @@ __pycache__/
 # Downloaded speech models and conversation history
 models/
 memory.sqlite*
+# The people StackChan knows and their voiceprints: never commit them
+people.sqlite*
 
 # Local
 AGENTS.md

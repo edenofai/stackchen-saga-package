@@ -6,7 +6,7 @@ import os
 import sys
 
 
-def backend_for(args, parser, settings, prompts):
+def backend_for(args, parser, settings, prompts, people):
     if args.realtime:
         from .realtime import Realtime
         key = os.environ.get("OPENAI_API_KEY")
@@ -15,7 +15,7 @@ def backend_for(args, parser, settings, prompts):
         return Realtime(key, prompts)
 
     from .local import Local, Speech
-    return Local(Speech(settings.path("models")), prompts, settings.path("memory"))
+    return Local(Speech(settings.path("models")), prompts, settings.path("memory"), people)
 
 
 def main():
@@ -35,6 +35,7 @@ def main():
     from aiohttp import web
 
     from .admin import Admin
+    from .memory import People
     from .prompts import PromptError, Prompts
     from .server import make_app
     from .settings import settings  # exits with the reason if settings.json is missing or invalid
@@ -53,7 +54,9 @@ def main():
         prompts = Prompts(settings.path("prompts"))
     except PromptError as exc:
         parser.error(str(exc))
-    backend = backend_for(args, parser, settings, prompts)
+    people = People(settings.path("people"))
+    backend = backend_for(args, parser, settings, prompts, people)
     console = row("Console", f"http://127.0.0.1:{settings.server.port}/admin")
-    web.run_app(make_app(token, backend, Admin(prompts, log=log)), host=settings.server.host, port=settings.server.port,
-                access_log=None, print=lambda _: announce(console))  # once the port is open, for aiohttp's banner
+    web.run_app(make_app(token, backend, Admin(prompts, people, log=log)), host=settings.server.host,
+                port=settings.server.port, access_log=None,
+                print=lambda _: announce(console))  # once the port is open, for aiohttp's banner

@@ -15,6 +15,7 @@ from stackchan.audio import FRAME_BYTES
 from stackchan.device import Device
 from stackchan.local.backend import Conversation as LocalConversation
 from stackchan.local.vad import FRAME_BYTES as VAD_FRAME
+from stackchan.memory import People
 from stackchan.realtime import Conversation as RealtimeConversation
 from stackchan.tools import NATIVE_GESTURES, Toolbox
 from support import make_prompts
@@ -37,10 +38,12 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
         device.call_tool = mock.AsyncMock(return_value={"state": "done"})
         speech = FakeSpeech()
         speech.transcripts = list(transcripts)
+        people = People(":memory:")
+        self.addCleanup(people.close)
         async with (asyncio.timeout(5), AsyncSqliteSaver.from_conn_string(":memory:") as memory,
                     httpx.AsyncClient(transport=httpx.MockTransport(completion)) as client):
             chat = ChatOpenAI(model="test-model", api_key="test-key", http_async_client=client)
-            backend = SimpleNamespace(prompts=make_prompts(self), memory=memory, speech=speech,
+            backend = SimpleNamespace(prompts=make_prompts(self), memory=memory, speech=speech, people=people,
                                       current_search=lambda: search)
             conversation = LocalConversation(backend, device, "test-robot", chat)
             for _ in transcripts:
@@ -70,7 +73,7 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turns.requests[1]["messages"][-1]["tool_call_id"], "call-stay_quiet")
         self.assertIn("Which city?", json.dumps(turns.requests[-1]["messages"]))
         heard = [unstamped(message.text) for message in turns.history if message.type == "human"]
-        self.assertEqual(heard, transcripts)
+        self.assertEqual(heard, [f"Heard: {transcript}" for transcript in transcripts])
         self.assertEqual(turns.spoken, [("Which city?", "english"), ("Shanghai, got it.", "english")])
         self.assertEqual(turns.frames, 2 * len(turns.spoken))  # FakeSpeech voices each sentence as two frames
         self.assertEqual(turns.events, [

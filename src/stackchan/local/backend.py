@@ -12,11 +12,11 @@ from openai import APIError
 
 from .. import llm
 from ..battery import LEVEL_PLACEHOLDER, fill_battery_level
-from ..prompts import stamped
+from ..prompts import heard, stamped, with_people
 from ..settings import settings
 from ..status import row
 from ..tools import Toolbox
-from . import agent, search
+from . import agent, search, speaker
 from .sentences import split
 from .speech import model_name
 from .vad import RATE, Endpointer
@@ -37,8 +37,9 @@ class Local:
     mic_rate = RATE  # the endpointer's rate, which Qwen3-ASR also expects
     visemes = True  # Kokoro times every phoneme, so the robot's mouth can follow the words
 
-    def __init__(self, speech, prompts, memory_path):
-        self.speech, self.prompts, self.memory_path = speech, prompts, memory_path
+    def __init__(self, speech, prompts, memory_path, people):
+        self.speech, self.prompts, self.memory_path, self.people = speech, prompts, memory_path, people
+        self.sampler = speaker.Sampler()
         self.stack = contextlib.AsyncExitStack()
         self.search = self.search_provider = None  # the search callable, and the provider it actually uses
         self.search_setting = None  # the web_search setting self.search was made for
@@ -62,6 +63,22 @@ class Local:
     async def stop(self):
         await self.stack.aclose()
 
+    async def voice_sample(self, seconds=30):
+        """The voiceprint of the next utterance a robot hears, for the Memory page: None if stop_listening() ended the
+        wait, TimeoutError if nobody spoke, ValueError if it held too little speech."""
+        pcm = await self.sampler.next(seconds)
+        if pcm is None:
+            return None
+        logging.info("Taking %.1fs of audio as a voice sample", len(pcm) / 2 / RATE)
+        vector = await self.speech.voiceprint(pcm, least=speaker.ENROLL_SPEECH)
+        if vector is None:
+            raise ValueError(f"StackChan heard under {speaker.ENROLL_SPEECH:g} seconds of speech. "
+                             "Try a longer sentence.")
+        return vector
+
+    def stop_listening(self):
+        self.sampler.stop()
+
     async def battery_speech(self, instructions, facts, level):
         instructions += (f"\nWrite {LEVEL_PLACEHOLDER} exactly once in the opening sentence in place of the whole "
                          f"battery percentage, including the unit. Example: I only have {LEVEL_PLACEHOLDER} battery left.")
@@ -83,6 +100,7 @@ class Local:
         return [row("Mode", "Local"), await self.model_row(),
                 row("Speech recognition", model_name(settings.speech.asr), loaded(self.speech.ready.get("asr"))),
                 row("Speech synthesis", model_name(settings.speech.tts), loaded(self.speech.ready.get("tts"))),
+                row("Voice recognition", model_name(speaker.MODEL), loaded(self.speech.ready.get("voice"))),
                 search_row]
 
     async def model_row(self):
@@ -140,7 +158,7 @@ class Conversation:
         lookup = backend.current_search() if enabled.search_web else None
         self.toolbox = Toolbox(device, lookup, enabled=enabled)
         self.photo = agent.Photo(self.toolbox.ctx)
-        self.system = backend.prompts["personality"]
+        self.system = with_people(backend.prompts["personality"], backend.people.all())
         self.summary = agent.summarizer(self.chat, backend.prompts["local/memory-summary"])
         # A conversation lasts until the robot sleeps, so it survives reconnects and bridge restarts. One message's
         # tool calls run together, though movements and the photo take turns, in order, in the Toolbox.
@@ -166,7 +184,9 @@ class Conversation:
                     utterance = self.vad.feed(data) if kind == "audio" else self.vad.flush()
                     if utterance or self.vad.speech:
                         self.device.note_activity()
-                    if utterance:  # answer in order, even if the previous turn is still being transcribed
+                    # The Memory page may be waiting for it as a voice sample. Otherwise answer in order, even if the
+                    # previous turn is still being transcribed.
+                    if utterance and not self.backend.sampler.take(utterance):
                         self.reply = asyncio.create_task(self.answer(utterance, time.perf_counter(), self.reply))
         finally:
             discovery.cancel()
@@ -186,6 +206,7 @@ class Conversation:
         try:
             if previous:
                 await asyncio.gather(previous, return_exceptions=True)
+            name, sure = None, False
             if isinstance(utterance, str):
                 text, language = utterance, "english"
             else:
@@ -193,9 +214,10 @@ class Conversation:
                 if not text:
                     return
                 logging.info("Heard (%s, ASR %.2fs): %s", language or "?", time.perf_counter() - heard_at, text)
+                name, sure = await self.recognize(utterance)
             self.toolbox.begin_turn()
             voiced = asyncio.Queue()
-            thinking = asyncio.create_task(self.think(text, language, voiced))
+            thinking = asyncio.create_task(self.think(text, language, voiced, name, sure))
             try:
                 spoken = []
                 while (item := await voiced.get()) is not None:
@@ -225,7 +247,15 @@ class Conversation:
             if self.reply is asyncio.current_task():
                 self.reply = None
 
-    async def think(self, text, language, voiced):
+    async def recognize(self, pcm):
+        """Who said it, as (name, sure). With no voices in Memory there is nobody to match, so no voiceprint."""
+        names, voices = self.backend.people.voices()
+        if not names:
+            return None, False
+        vector = await self.backend.speech.voiceprint(pcm)
+        return (None, False) if vector is None else speaker.identify(vector, names, voices)
+
+    async def think(self, text, language, voiced, name=None, sure=False):
         """Run the agent for one turn, voicing each finished model message or, in its place, its speak() text.
         Once a message calls stay_quiet, nothing more is voiced this turn."""
         speech, lines = self.backend.speech, asyncio.Queue()
@@ -245,10 +275,10 @@ class Conversation:
         voicer = asyncio.create_task(voice())
         try:
             quiet = False
-            heard = HumanMessage(stamped(text, self.device.local_now()))
+            said = HumanMessage(stamped(heard(text, name, sure), self.device.local_now()))
             # Subscribing to "messages" keeps the model requests streamed. Only whole messages from "updates" are
             # read, so no speech can start before a stay_quiet call arrives.
-            async for mode, update in self.agent().astream({"messages": [heard]}, self.config,
+            async for mode, update in self.agent().astream({"messages": [said]}, self.config,
                                                             stream_mode=["messages", "updates"]):
                 if mode != "updates":
                     continue
