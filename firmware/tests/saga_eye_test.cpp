@@ -40,7 +40,7 @@ Frame At(Emotion mood, bool left, uint32_t ms, int weight = 100, float gazeX = 0
     return Sample(Settled(mood, left, 0), left, ms, weight, gazeX, gazeY);
 }
 
-// Follows one eye through a change of look, 40 ms at a time, and checks that nothing jumps.
+// Check that sleep starts immediately and all other changes glide into place.
 struct Watch {
     bool left;
     Timeline line;
@@ -55,6 +55,15 @@ struct Watch {
     void change(Emotion mood, uint32_t now)
     {
         line = Change(line, mood, left, now);
+        if (mood == Emotion::Sleepy) {
+            frame           = Sample(line, left, now);
+            center          = Center(line, left, now);
+            const auto rest = Center(Settled(mood, left, now), left, now);
+            Check(frame == At(mood, left, 0) && frame.blink == 0 && frame.gesture == 255,
+                  "first sleeping frame has closed lids without a blink");
+            Check(center.x == rest.x && center.y == rest.y, "sleep starts at its resting position");
+            return;
+        }
         step(now);
     }
 
@@ -98,7 +107,8 @@ void TestChanges()
                         for (uint32_t now = 3040; now <= 3000 + after; now += 40) eye.step(now);
                         const int shut = eye.frame.blink;
                         if (next != to) eye.change(next, 3000 + after);
-                        Check(eye.frame.blink >= shut, "an interrupted change never reopens the lids first");
+                        if (next != Emotion::Sleepy)
+                            Check(eye.frame.blink >= shut, "an interrupted change never reopens the lids first");
                         for (uint32_t now = 3040 + after; now <= 3600 + after; now += 40) eye.step(now);
                     }
                 }
@@ -109,12 +119,13 @@ void TestChanges()
 
 void TestSleepBreathing()
 {
-    Check(SleepLift(-kCutMs) == 0 && SleepLift(1200) == 0, "stay still until the eyelids close");
-    Check(SleepLift(3300) == 8 && SleepLift(5400) == 0, "one breath rises eight pixels and settles");
+    Check(SleepLift(0) == 0 && SleepLift(40) > 0, "breathing starts immediately");
+    Check(SleepLift(2100) == 8 && SleepLift(4200) == 0, "one breath rises eight pixels and settles");
     for (bool left : {true, false}) {
-        const auto asleep = Settled(Emotion::Sleepy, left, 0);
+        const auto asleep = Change(Settled(Emotion::Neutral, left, 0), Emotion::Sleepy, left, 0);
         const auto base   = Center(asleep, left, 0);
-        for (uint32_t t = 1200; t <= 5400; t += 40) {
+        for (uint32_t t = 0; t <= 4200; t += 40) {
+            Check(Sample(asleep, left, t) == At(Emotion::Sleepy, left, t), "no sleep entry animation");
             const auto at = Center(asleep, left, t);
             Check(at.x == base.x && std::abs(base.y - at.y - SleepLift(t)) < .001f, "eyes follow the mouth lift");
             Check(std::abs(at.y - Center(asleep, left, t + 40).y) < .25f, "gentle movement");
@@ -182,15 +193,15 @@ int main()
         Check(deepest > 150 && deepest < 170 && At(Emotion::Tired, leftEye, 8000) == At(Emotion::Tired, leftEye, 3000),
               "a tired nod sinks and recovers");
         // Asleep, the shut lids look exactly as they would with the pupil moved far out of the tile, through a breath.
-        Check(At(Emotion::Sleepy, leftEye, 1200).gesture == 255, "asleep lids end shut");
+        Check(At(Emotion::Sleepy, leftEye, 0).gesture == 255, "asleep lids start shut");
         int lowest = 255;
-        for (uint32_t ms = 1200; ms <= 5400; ms += 40) {
+        for (uint32_t ms = 0; ms <= 4200; ms += 40) {
             auto lidsAlone = At(Emotion::Sleepy, leftEye, ms);
             lowest         = std::min(lowest, lidsAlone.gesture);
             lidsAlone.gazeX = 100;
             Check(Render(At(Emotion::Sleepy, leftEye, ms)) == Render(lidsAlone), "asleep lids hide the pupil");
         }
-        Check(lowest < 220 && At(Emotion::Sleepy, leftEye, 5400) == At(Emotion::Sleepy, leftEye, 1200),
+        Check(lowest < 220 && At(Emotion::Sleepy, leftEye, 4200) == At(Emotion::Sleepy, leftEye, 0),
               "asleep lids breathe every 4.2 s");
         Check(Render(At(Emotion::Tired, leftEye, 3000)) != Render(At(Emotion::Tired, leftEye, 3000, 100, 100, 0)),
               "tired eyes show their pupils");

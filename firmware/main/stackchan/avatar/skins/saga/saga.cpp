@@ -213,7 +213,9 @@ void SagaMouth::setEmotion(const Emotion& emotion)
     }
     _mood = static_cast<Mood>(emotion);
     if (_mood == Mood::Sleepy) {
-        _sleep_start_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000) + eye::kCutMs;
+        _sleep_start_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+        _motion         = MouthMotion(MouthGoal(Viseme::Rest, _mood));
+        draw(_motion.pose());
     }
 }
 

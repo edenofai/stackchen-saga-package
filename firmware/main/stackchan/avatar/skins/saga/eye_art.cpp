@@ -206,11 +206,10 @@ struct Motion {
     float gazeX = 0, gazeY = 0;
 };
 
-// Start at rest once both lids are closed. Reduce the time before converting to float for long standby sessions.
+// The first frame is the low point of the breathing cycle.
 float Breath(int32_t elapsedMs)
 {
-    if (elapsedMs <= 1200) return 0;
-    const auto phase = (elapsedMs - 1200) % 4200;
+    const auto phase = std::max<int32_t>(elapsedMs, 0) % 4200;
     return .5f * (1 - std::cos(2 * kPi * phase / 4200));
 }
 
@@ -247,8 +246,8 @@ Motion Own(Emotion mood, bool left, int32_t t)
         case Emotion::Tired:  // one slow blink; then every 7 s the lids sink most of the way and catch themselves
             m.gesture = t < 5000 ? Pulse(t - lag, 620, 850, 530) : .62f * Pulse((t - 5000) % 7000 - lag, 1400, 1650, 220);
             break;
-        case Emotion::Sleepy:  // the lids sink shut, then swell and settle with each breath
-            m.gesture = Ease((t - lag) / 900) - .16f * Breath(t);
+        case Emotion::Sleepy:  // already shut, the lids swell and settle with each breath
+            m.gesture = 1.f - .16f * Breath(t);
             break;
         default:
             break;
@@ -277,6 +276,7 @@ Timeline Settled(Emotion emotion, bool left, uint32_t start)
 
 Timeline Change(const Timeline& line, Emotion emotion, bool left, uint32_t now)
 {
+    if (emotion == Emotion::Sleepy) return Settled(emotion, left, now);
     const bool swapped = Steps(now - line.cutStart) >= kSwapMs;
     const Frame shown  = Sample(line, left, now);
     // Start the close as far along as the lids already are. Round up so they never open first.
@@ -347,16 +347,13 @@ lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride)
         }
     }
     const auto box = lipsync::Fill(outline, count, pixels, stride, kTile);
-    if (frame.emotion == Emotion::Happy) return box;  // clean ^ ^ arcs: a pupil would nick their tops
+    if (frame.emotion == Emotion::Happy || frame.emotion == Emotion::Sleepy) return box;  // closed lids
     const float travel = drowsy ? -4 : 0;
     const float px     = origin + sx * look.pupilX + frame.gazeX * kScale;
     const float py     = origin + sy * (look.pupilY + travel * gesture) + lift + frame.gazeY * kScale;
     const float rx = scale * look.rx * kScale, ry = sy * look.ry;
     const float glint = scale * (drowsy ? 1.35f : 1.9f) * kScale;
-    // Asleep, the pupil goes as the lids sink, before they are low enough for a breath to bring it back.
-    // Elsewhere a gesture never closes the lids, so only a blink hides it.
-    const float visibility = frame.emotion == Emotion::Sleepy ? 1 - Ease((std::max(blink, gesture) - .5f) / .3f)
-                                                              : 1 - Ease((blink - .7f) / .3f);
+    const float visibility = 1 - Ease((blink - .7f) / .3f);
     if (visibility > 0) {
         for (int y = box.top; y < box.bottom; ++y) {
             for (int x = box.left; x < box.right; ++x) {

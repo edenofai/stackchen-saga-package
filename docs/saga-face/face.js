@@ -17,7 +17,12 @@
 
     setEmotion(mood, now) {
       if (mood === this.mood) return;
-      this.stepMouth(now);
+      if (Saga.MOODS[mood] === "asleep") {
+        this.mouth = new Saga.MouthMotion(Saga.mouthGoal(this.art.mouthLooks, mood));
+        this.stepped = now;
+      } else {
+        this.stepMouth(now);
+      }
       this.lines = this.lines.map((line, i) => Saga.change(this.art, line, mood, i === 0, now));
       this.mood = mood;
     }

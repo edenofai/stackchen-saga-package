@@ -1,7 +1,7 @@
 /* Render a 320 x 240 frame of the Saga face with the firmware rasterizer.
  * Usage: saga_face_preview [FROM:]TO elapsed_ms > frame.pgm
  * TO alone has rested since 0 ms. FROM:TO rested on FROM, then changed to TO at 3000 ms; elapsed_ms counts from
- * that change, and the closed mouth eases from FROM's shape as it does on the robot.
+ * that change. Sleep takes its resting pose immediately.
  * SPDX-License-Identifier: MIT
  */
 #include <stackchan/avatar/skins/saga/eye_art.h>
@@ -61,9 +61,10 @@ int main(int argc, char** argv)
         if (mood == Emotion::Sleepy) pose.y -= eye::SleepLift(ms) / eye::kScale;
         return pose;
     };
-    MouthMotion mouth(goal(from, change ? kChangeAt : elapsed));
-    for (uint32_t ms = 0; change && ms < elapsed; ms += 40)
-        mouth.step(goal(to, static_cast<int32_t>(ms) - eye::kCutMs), MouthMotion::kRest, false, .04f);
+    const bool ease = change && to != Emotion::Sleepy;
+    MouthMotion mouth(ease ? goal(from, kChangeAt) : goal(to, elapsed));
+    for (uint32_t ms = 0; ease && ms < elapsed; ms += 40)
+        mouth.step(MouthGoal(Viseme::Rest, static_cast<Mood>(to)), MouthMotion::kRest, false, .04f);
     const MouthPose pose = mouth.pose();
     Point points[kMouthPoints];
     MouthOutline(pose, {160, 120 + 26 * eye::kScale}, points, eye::kScale);

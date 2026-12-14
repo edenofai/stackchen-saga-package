@@ -48,7 +48,7 @@
   const steps = (ms) => (ms < 0 ? -1 : Math.trunc(ms / STEP) * STEP);
   const byte = (u) => Math.trunc(u * 255 + 0.5);
   const drowsy = (mood) => mood === ASLEEP || mood === TIRED;
-  const breath = (t) => t <= 1200 ? 0 : (1 - Math.cos((2 * Math.PI * ((t - 1200) % 4200)) / 4200)) / 2;
+  const breath = (t) => (1 - Math.cos((2 * Math.PI * (Math.max(0, t) % 4200)) / 4200)) / 2;
   Saga.sleepLift = (mood, t) => mood === ASLEEP ? 8 * breath(t) : 0;
 
   const lookFor = (art, mood, left) => (mood === THINKING && !left ? art.curious : art.looks[mood]);
@@ -82,9 +82,7 @@
       m.gesture = wave * wave * (1 - ease((dt - 110) / 570));
     }
     if (mood === TIRED) m.gesture = t < 5000 ? pulse(t - lag, 620, 850, 530) : 0.62 * pulse(((t - 5000) % 7000) - lag, 1400, 1650, 220);
-    if (mood === ASLEEP) {
-      m.gesture = ease((t - lag) / 900) - 0.16 * breath(t);
-    }
+    if (mood === ASLEEP) m.gesture = 1 - 0.16 * breath(t);
     return m;
   }
 
@@ -116,6 +114,7 @@
   };
 
   Saga.change = function (art, line, mood, left, now) {
+    if (mood === ASLEEP) return Saga.settled(art, mood, left, now);
     const swapped = steps(now - line.cutStart) >= Saga.SWAP;
     const shown = Saga.sample(art, line, left, now);
     const closing = Math.ceil((CLOSE * inverseEase(shown.blink / 255)) / STEP - 0.01) * STEP;
@@ -148,14 +147,13 @@
       }
     }
     const box = Saga.fill(outline, pixels, tile, tile);
-    if (frame.emotion === HAPPY) return box; // clean ^ ^ arcs
+    if (frame.emotion === HAPPY || frame.emotion === ASLEEP) return box; // closed lids
     const travel = sleepy ? -4 : 0;
     const px = origin + sx * look.pupilX + frame.gazeX * S;
     const py = origin + sy * (look.pupilY + travel * gesture) + lift + frame.gazeY * S;
     const rx = scale * look.rx * S, ry = sy * look.ry;
     const glint = scale * (sleepy ? 1.35 : 1.9) * S;
-    // Asleep, the pupil goes as the lids sink, before they are low enough for a breath to bring it back.
-    const visibility = frame.emotion === ASLEEP ? 1 - ease((Math.max(blink, gesture) - 0.5) / 0.3) : 1 - ease((blink - 0.7) / 0.3);
+    const visibility = 1 - ease((blink - 0.7) / 0.3);
     if (visibility <= 0) return box;
     for (let y = box.top; y < box.bottom; ++y) {
       for (let x = box.left; x < box.right; ++x) {

@@ -16,7 +16,7 @@ index 0000000000000000000000000000000000000000..60c6d2248eb1f52c09651d5ab83752d2
 +
 +A flash session is done only when the serial log shows `Activation done` from the new app. If it does not boot, reset the flash chip and then reset the robot with the watchdog.
 diff --git a/firmware/README.md b/firmware/README.md
-index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..eaaa6eec506c6bca02baf7b971a9b8493c823ced 100644
+index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..1c9633387f1e9a5d949c8aa5548771af3722a788 100644
 --- a/firmware/README.md
 +++ b/firmware/README.md
 @@ -1,34 +1,43 @@
@@ -80,7 +80,7 @@ index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..eaaa6eec506c6bca02baf7b971a9b849
 +build/host-tests/saga_face_preview neutral:angry 100 > build/cut.pgm
  ```
 +
-+Choose `neutral`, `happy`, `angry`, `sad`, `thinking`, `tired`, or `sleepy` (asleep). The second argument is milliseconds since the emotion was set. `from:to` shows a change: the face rests on `from` and switches to `to` at 0 ms. The lids shut by 80 ms, the look swaps at 100 ms, and they are open again at 280 ms, when the new look’s own animation starts. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Tired’s slow blink (800 ms) play once on entry. From 5000 ms Tired’s lids sink and catch themselves every 7 s. When waiting for a wake word, the eyelids close over about 1 s. The face rises eight pixels and settles every 4.2 s. Only power saving adds the “Zzz…” bubble. Neutral blinks from 5200 ms after uneven gaps of 3.3–7 s, some of them doubles; the pattern repeats every 83.72 s. Thinking glances up and back every 3.6 s. Happy, Angry and Sad hold their resting poses. In standby, the configured idle movement level controls the interval between gentle head turns.
++Choose `neutral`, `happy`, `angry`, `sad`, `thinking`, `tired`, or `sleepy` (asleep). The second argument is milliseconds since the emotion was set. `from:to` shows a change: the face rests on `from` and switches to `to` at 0 ms. Sleep starts immediately with closed eyes and a resting mouth. For other changes, the lids shut by 80 ms, the look swaps at 100 ms, and the eyes reopen by 280 ms. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Tired’s slow blink (800 ms) play once on entry. From 5000 ms Tired’s lids sink and catch themselves every 7 s. While waiting for a wake word, the face rises eight pixels and settles every 4.2 s. Only power saving adds the “Zzz…” bubble. Neutral blinks from 5200 ms after uneven gaps of 3.3–7 s, some of them doubles; the pattern repeats every 83.72 s. Thinking glances up and back every 3.6 s. Happy, Angry and Sad hold their resting poses. In standby, the configured idle movement level controls the interval between gentle head turns.
 +
 +[`docs/saga-face/`](../docs/saga-face/index.html) shows the same faces in a browser, animated, from a JavaScript copy of this code, and is where design proposals for the face are reviewed before they go on the robot.
 diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
@@ -1018,10 +1018,10 @@ index 32c6c1f385c5336861649418266ecda010ed88ba..d750e5e00654ef87f9131d357fd2cd14
          default:
 diff --git a/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp b/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fdc4ab0bcae0834aba9ee34a01768f0d36a2b66f
+index 0000000000000000000000000000000000000000..0d985ca26d581ac1a9442c9e39f35a1f7c18c599
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,372 @@
 +/* SPDX-License-Identifier: MIT */
 +#include "eye_art.h"
 +#include <algorithm>
@@ -1230,11 +1230,10 @@ index 0000000000000000000000000000000000000000..fdc4ab0bcae0834aba9ee34a01768f0d
 +    float gazeX = 0, gazeY = 0;
 +};
 +
-+// Start at rest once both lids are closed. Reduce the time before converting to float for long standby sessions.
++// The first frame is the low point of the breathing cycle.
 +float Breath(int32_t elapsedMs)
 +{
-+    if (elapsedMs <= 1200) return 0;
-+    const auto phase = (elapsedMs - 1200) % 4200;
++    const auto phase = std::max<int32_t>(elapsedMs, 0) % 4200;
 +    return .5f * (1 - std::cos(2 * kPi * phase / 4200));
 +}
 +
@@ -1271,8 +1270,8 @@ index 0000000000000000000000000000000000000000..fdc4ab0bcae0834aba9ee34a01768f0d
 +        case Emotion::Tired:  // one slow blink; then every 7 s the lids sink most of the way and catch themselves
 +            m.gesture = t < 5000 ? Pulse(t - lag, 620, 850, 530) : .62f * Pulse((t - 5000) % 7000 - lag, 1400, 1650, 220);
 +            break;
-+        case Emotion::Sleepy:  // the lids sink shut, then swell and settle with each breath
-+            m.gesture = Ease((t - lag) / 900) - .16f * Breath(t);
++        case Emotion::Sleepy:  // already shut, the lids swell and settle with each breath
++            m.gesture = 1.f - .16f * Breath(t);
 +            break;
 +        default:
 +            break;
@@ -1301,6 +1300,7 @@ index 0000000000000000000000000000000000000000..fdc4ab0bcae0834aba9ee34a01768f0d
 +
 +Timeline Change(const Timeline& line, Emotion emotion, bool left, uint32_t now)
 +{
++    if (emotion == Emotion::Sleepy) return Settled(emotion, left, now);
 +    const bool swapped = Steps(now - line.cutStart) >= kSwapMs;
 +    const Frame shown  = Sample(line, left, now);
 +    // Start the close as far along as the lids already are. Round up so they never open first.
@@ -1371,16 +1371,13 @@ index 0000000000000000000000000000000000000000..fdc4ab0bcae0834aba9ee34a01768f0d
 +        }
 +    }
 +    const auto box = lipsync::Fill(outline, count, pixels, stride, kTile);
-+    if (frame.emotion == Emotion::Happy) return box;  // clean ^ ^ arcs: a pupil would nick their tops
++    if (frame.emotion == Emotion::Happy || frame.emotion == Emotion::Sleepy) return box;  // closed lids
 +    const float travel = drowsy ? -4 : 0;
 +    const float px     = origin + sx * look.pupilX + frame.gazeX * kScale;
 +    const float py     = origin + sy * (look.pupilY + travel * gesture) + lift + frame.gazeY * kScale;
 +    const float rx = scale * look.rx * kScale, ry = sy * look.ry;
 +    const float glint = scale * (drowsy ? 1.35f : 1.9f) * kScale;
-+    // Asleep, the pupil goes as the lids sink, before they are low enough for a breath to bring it back.
-+    // Elsewhere a gesture never closes the lids, so only a blink hides it.
-+    const float visibility = frame.emotion == Emotion::Sleepy ? 1 - Ease((std::max(blink, gesture) - .5f) / .3f)
-+                                                              : 1 - Ease((blink - .7f) / .3f);
++    const float visibility = 1 - Ease((blink - .7f) / .3f);
 +    if (visibility > 0) {
 +        for (int y = box.top; y < box.bottom; ++y) {
 +            for (int x = box.left; x < box.right; ++x) {
@@ -1399,10 +1396,10 @@ index 0000000000000000000000000000000000000000..fdc4ab0bcae0834aba9ee34a01768f0d
 +}  // namespace stackchan::avatar::eye
 diff --git a/firmware/main/stackchan/avatar/skins/saga/eye_art.h b/firmware/main/stackchan/avatar/skins/saga/eye_art.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b1746213dab7d455b699ed0cf22376c7d3d51cf
+index 0000000000000000000000000000000000000000..588100601750ef07f543869cdd04f7b8c882c6c5
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/eye_art.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,50 @@
 +/* SPDX-License-Identifier: MIT */
 +#pragma once
 +
@@ -1414,8 +1411,7 @@ index 0000000000000000000000000000000000000000..6b1746213dab7d455b699ed0cf22376c
 +constexpr float kScale = 1.2f;  // the whole face's size, about the screen's centre: eyes, mouth and decorators
 +constexpr int kTile    = 56;    // an eye reaches 27 pixels from its centre at this scale
 +
-+// A change of emotion shuts the lids on the old look, swaps looks while they are shut, and reopens on the new one,
-+// so no outline ever jumps. The new look's own animation starts once the lids are open.
++// Entering sleep skips the blink. Other changes swap looks while the lids are shut and then reopen.
 +constexpr int kSwapMs = 100, kCutMs = 280;
 +
 +// One eye's looks, in milliseconds on a single clock.
@@ -1448,7 +1444,7 @@ index 0000000000000000000000000000000000000000..6b1746213dab7d455b699ed0cf22376c
 +Frame Sample(const Timeline& line, bool left, uint32_t now, int weight = 100, float gazeX = 0, float gazeY = 0);
 +// The eye's centre on the 320 x 240 screen.
 +lipsync::Point Center(const Timeline& line, bool left, uint32_t now);
-+// Upward movement of the sleeping face in LCD pixels. Time starts when the blink cut finishes.
++// Upward movement of the sleeping face in LCD pixels, timed from the first sleeping frame.
 +float SleepLift(int32_t elapsedMs);
 +// Clear the previous footprint before drawing into the tile.
 +lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride);
@@ -1456,10 +1452,10 @@ index 0000000000000000000000000000000000000000..6b1746213dab7d455b699ed0cf22376c
 +}  // namespace stackchan::avatar::eye
 diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.cpp b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8d47076084f5d42c35e5c585cb15e01bc203ff1
+index 0000000000000000000000000000000000000000..732ca61b6cb457e796317497fb69a50cc3f029f3
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,261 @@
 +/*
 + * SPDX-License-Identifier: MIT
 + */
@@ -1675,7 +1671,9 @@ index 0000000000000000000000000000000000000000..c8d47076084f5d42c35e5c585cb15e01
 +    }
 +    _mood = static_cast<Mood>(emotion);
 +    if (_mood == Mood::Sleepy) {
-+        _sleep_start_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000) + eye::kCutMs;
++        _sleep_start_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
++        _motion         = MouthMotion(MouthGoal(Viseme::Rest, _mood));
++        draw(_motion.pose());
 +    }
 +}
 +
@@ -5217,10 +5215,10 @@ index 0aa12107de1579071a880db2189af2bf04a472e9..8048f3b0b8826b8adf17ac3e193de8d4
      testPointLookAngles();
 diff --git a/firmware/tests/saga_eye_test.cpp b/firmware/tests/saga_eye_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e7b9104f9a47d3cb624e1bba8038bda86384c11
+index 0000000000000000000000000000000000000000..42794e9b1a33b37cbc437a115aaf0248606aab01
 --- /dev/null
 +++ b/firmware/tests/saga_eye_test.cpp
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,222 @@
 +/* SPDX-License-Identifier: MIT */
 +#include <stackchan/avatar/skins/saga/eye_art.h>
 +#include <algorithm>
@@ -5263,7 +5261,7 @@ index 0000000000000000000000000000000000000000..4e7b9104f9a47d3cb624e1bba8038bda
 +    return Sample(Settled(mood, left, 0), left, ms, weight, gazeX, gazeY);
 +}
 +
-+// Follows one eye through a change of look, 40 ms at a time, and checks that nothing jumps.
++// Check that sleep starts immediately and all other changes glide into place.
 +struct Watch {
 +    bool left;
 +    Timeline line;
@@ -5278,6 +5276,15 @@ index 0000000000000000000000000000000000000000..4e7b9104f9a47d3cb624e1bba8038bda
 +    void change(Emotion mood, uint32_t now)
 +    {
 +        line = Change(line, mood, left, now);
++        if (mood == Emotion::Sleepy) {
++            frame           = Sample(line, left, now);
++            center          = Center(line, left, now);
++            const auto rest = Center(Settled(mood, left, now), left, now);
++            Check(frame == At(mood, left, 0) && frame.blink == 0 && frame.gesture == 255,
++                  "first sleeping frame has closed lids without a blink");
++            Check(center.x == rest.x && center.y == rest.y, "sleep starts at its resting position");
++            return;
++        }
 +        step(now);
 +    }
 +
@@ -5321,7 +5328,8 @@ index 0000000000000000000000000000000000000000..4e7b9104f9a47d3cb624e1bba8038bda
 +                        for (uint32_t now = 3040; now <= 3000 + after; now += 40) eye.step(now);
 +                        const int shut = eye.frame.blink;
 +                        if (next != to) eye.change(next, 3000 + after);
-+                        Check(eye.frame.blink >= shut, "an interrupted change never reopens the lids first");
++                        if (next != Emotion::Sleepy)
++                            Check(eye.frame.blink >= shut, "an interrupted change never reopens the lids first");
 +                        for (uint32_t now = 3040 + after; now <= 3600 + after; now += 40) eye.step(now);
 +                    }
 +                }
@@ -5332,12 +5340,13 @@ index 0000000000000000000000000000000000000000..4e7b9104f9a47d3cb624e1bba8038bda
 +
 +void TestSleepBreathing()
 +{
-+    Check(SleepLift(-kCutMs) == 0 && SleepLift(1200) == 0, "stay still until the eyelids close");
-+    Check(SleepLift(3300) == 8 && SleepLift(5400) == 0, "one breath rises eight pixels and settles");
++    Check(SleepLift(0) == 0 && SleepLift(40) > 0, "breathing starts immediately");
++    Check(SleepLift(2100) == 8 && SleepLift(4200) == 0, "one breath rises eight pixels and settles");
 +    for (bool left : {true, false}) {
-+        const auto asleep = Settled(Emotion::Sleepy, left, 0);
++        const auto asleep = Change(Settled(Emotion::Neutral, left, 0), Emotion::Sleepy, left, 0);
 +        const auto base   = Center(asleep, left, 0);
-+        for (uint32_t t = 1200; t <= 5400; t += 40) {
++        for (uint32_t t = 0; t <= 4200; t += 40) {
++            Check(Sample(asleep, left, t) == At(Emotion::Sleepy, left, t), "no sleep entry animation");
 +            const auto at = Center(asleep, left, t);
 +            Check(at.x == base.x && std::abs(base.y - at.y - SleepLift(t)) < .001f, "eyes follow the mouth lift");
 +            Check(std::abs(at.y - Center(asleep, left, t + 40).y) < .25f, "gentle movement");
@@ -5405,15 +5414,15 @@ index 0000000000000000000000000000000000000000..4e7b9104f9a47d3cb624e1bba8038bda
 +        Check(deepest > 150 && deepest < 170 && At(Emotion::Tired, leftEye, 8000) == At(Emotion::Tired, leftEye, 3000),
 +              "a tired nod sinks and recovers");
 +        // Asleep, the shut lids look exactly as they would with the pupil moved far out of the tile, through a breath.
-+        Check(At(Emotion::Sleepy, leftEye, 1200).gesture == 255, "asleep lids end shut");
++        Check(At(Emotion::Sleepy, leftEye, 0).gesture == 255, "asleep lids start shut");
 +        int lowest = 255;
-+        for (uint32_t ms = 1200; ms <= 5400; ms += 40) {
++        for (uint32_t ms = 0; ms <= 4200; ms += 40) {
 +            auto lidsAlone = At(Emotion::Sleepy, leftEye, ms);
 +            lowest         = std::min(lowest, lidsAlone.gesture);
 +            lidsAlone.gazeX = 100;
 +            Check(Render(At(Emotion::Sleepy, leftEye, ms)) == Render(lidsAlone), "asleep lids hide the pupil");
 +        }
-+        Check(lowest < 220 && At(Emotion::Sleepy, leftEye, 5400) == At(Emotion::Sleepy, leftEye, 1200),
++        Check(lowest < 220 && At(Emotion::Sleepy, leftEye, 4200) == At(Emotion::Sleepy, leftEye, 0),
 +              "asleep lids breathe every 4.2 s");
 +        Check(Render(At(Emotion::Tired, leftEye, 3000)) != Render(At(Emotion::Tired, leftEye, 3000, 100, 100, 0)),
 +              "tired eyes show their pupils");
@@ -5434,14 +5443,14 @@ index 0000000000000000000000000000000000000000..4e7b9104f9a47d3cb624e1bba8038bda
 +}
 diff --git a/firmware/tests/saga_face_preview.cpp b/firmware/tests/saga_face_preview.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb9d38061f7d7084ec30fc9845d3ae4e300ba9c2
+index 0000000000000000000000000000000000000000..a77e6fe5016b7ada1c31208c590f31c949436b22
 --- /dev/null
 +++ b/firmware/tests/saga_face_preview.cpp
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,74 @@
 +/* Render a 320 x 240 frame of the Saga face with the firmware rasterizer.
 + * Usage: saga_face_preview [FROM:]TO elapsed_ms > frame.pgm
 + * TO alone has rested since 0 ms. FROM:TO rested on FROM, then changed to TO at 3000 ms; elapsed_ms counts from
-+ * that change, and the closed mouth eases from FROM's shape as it does on the robot.
++ * that change. Sleep takes its resting pose immediately.
 + * SPDX-License-Identifier: MIT
 + */
 +#include <stackchan/avatar/skins/saga/eye_art.h>
@@ -5501,9 +5510,10 @@ index 0000000000000000000000000000000000000000..cb9d38061f7d7084ec30fc9845d3ae4e
 +        if (mood == Emotion::Sleepy) pose.y -= eye::SleepLift(ms) / eye::kScale;
 +        return pose;
 +    };
-+    MouthMotion mouth(goal(from, change ? kChangeAt : elapsed));
-+    for (uint32_t ms = 0; change && ms < elapsed; ms += 40)
-+        mouth.step(goal(to, static_cast<int32_t>(ms) - eye::kCutMs), MouthMotion::kRest, false, .04f);
++    const bool ease = change && to != Emotion::Sleepy;
++    MouthMotion mouth(ease ? goal(from, kChangeAt) : goal(to, elapsed));
++    for (uint32_t ms = 0; ease && ms < elapsed; ms += 40)
++        mouth.step(MouthGoal(Viseme::Rest, static_cast<Mood>(to)), MouthMotion::kRest, false, .04f);
 +    const MouthPose pose = mouth.pose();
 +    Point points[kMouthPoints];
 +    MouthOutline(pose, {160, 120 + 26 * eye::kScale}, points, eye::kScale);

@@ -9,8 +9,7 @@ namespace stackchan::avatar::eye {
 constexpr float kScale = 1.2f;  // the whole face's size, about the screen's centre: eyes, mouth and decorators
 constexpr int kTile    = 56;    // an eye reaches 27 pixels from its centre at this scale
 
-// A change of emotion shuts the lids on the old look, swaps looks while they are shut, and reopens on the new one,
-// so no outline ever jumps. The new look's own animation starts once the lids are open.
+// Entering sleep skips the blink. Other changes swap looks while the lids are shut and then reopen.
 constexpr int kSwapMs = 100, kCutMs = 280;
 
 // One eye's looks, in milliseconds on a single clock.
@@ -43,7 +42,7 @@ Timeline Change(const Timeline& line, Emotion emotion, bool left, uint32_t now);
 Frame Sample(const Timeline& line, bool left, uint32_t now, int weight = 100, float gazeX = 0, float gazeY = 0);
 // The eye's centre on the 320 x 240 screen.
 lipsync::Point Center(const Timeline& line, bool left, uint32_t now);
-// Upward movement of the sleeping face in LCD pixels. Time starts when the blink cut finishes.
+// Upward movement of the sleeping face in LCD pixels, timed from the first sleeping frame.
 float SleepLift(int32_t elapsedMs);
 // Clear the previous footprint before drawing into the tile.
 lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride);
