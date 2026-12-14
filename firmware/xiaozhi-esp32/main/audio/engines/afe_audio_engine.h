@@ -19,6 +19,7 @@
 #include "wake_words/wake_word_audio_cache.h"
 
 class CustomWakeWord;
+class SpeechWakeWord;
 
 class AfeAudioEngine : public AudioEngine {
 public:
@@ -81,7 +82,11 @@ private:
     std::atomic<uint32_t> control_generation_{0};
     WakeDetector wake_detector_ = WakeDetector::kNone;
 
+#if CONFIG_MULTINET_SPEECH_GATE
+    std::unique_ptr<SpeechWakeWord> custom_wake_word_;
+#else
     std::unique_ptr<CustomWakeWord> custom_wake_word_;
+#endif
     std::vector<std::string> wake_words_;
     std::string last_detected_wake_word_;
     std::vector<int16_t> input_buffer_;

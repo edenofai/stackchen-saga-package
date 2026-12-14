@@ -36,6 +36,14 @@ public:
     bool GetWakeWordOpus(std::vector<uint8_t>& opus);
     const std::string& GetLastDetectedWakeWord() const { return last_detected_wake_word_; }
 
+protected:
+    // Called by the sole inference task, between independent speech windows.
+    void BeginSpeechWindow() {
+        input_buffer_.clear();
+        multinet_->clean(multinet_model_data_);
+        running_ = true;
+    }
+
 private:
     struct Command {
         std::string command;

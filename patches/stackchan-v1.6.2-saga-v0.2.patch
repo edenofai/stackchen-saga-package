@@ -84,10 +84,20 @@ index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..2cda083704fae57e46265aed20733e4a
 +
 +[`docs/saga-face/`](../docs/saga-face/index.html) shows the same faces in a browser, animated, from a JavaScript copy of this code, and is where design proposals for the face are reviewed before they go on the robot.
 diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
-index d118f7eb6d3b92470835f63d9b8e11e00223feea..b6495649f8b4454b1b75a4bde6a26b4f387d159e 100644
+index d118f7eb6d3b92470835f63d9b8e11e00223feea..af8a0129101d4a16bea0fd2d7a74cb88d73538bc 100644
 --- a/firmware/main/CMakeLists.txt
 +++ b/firmware/main/CMakeLists.txt
-@@ -334,6 +334,10 @@ idf_component_register(SRCS ${SOURCES}
+@@ -151,6 +151,9 @@ if(CONFIG_IDF_TARGET_ESP32S3 OR CONFIG_IDF_TARGET_ESP32P4)
+     list(APPEND SOURCES "${XIAOZHI_MAIN_DIR}/audio/engines/afe_audio_engine.cc"
+                         "${XIAOZHI_MAIN_DIR}/audio/wake_words/custom_wake_word.cc"
+                         "${XIAOZHI_MAIN_DIR}/audio/wake_words/wake_word_audio_cache.cc")
++    if(CONFIG_MULTINET_SPEECH_GATE)
++        list(APPEND SOURCES "${XIAOZHI_MAIN_DIR}/audio/wake_words/speech_wake_word.cc")
++    endif()
+ else()
+     list(APPEND SOURCES "${XIAOZHI_MAIN_DIR}/audio/engines/lite_audio_engine.cc"
+                         "${XIAOZHI_MAIN_DIR}/audio/wake_words/esp_wake_word.cc")
+@@ -334,6 +337,10 @@ idf_component_register(SRCS ${SOURCES}
                          smooth_ui_toolkit
                      )
  
@@ -98,6 +108,25 @@ index d118f7eb6d3b92470835f63d9b8e11e00223feea..b6495649f8b4454b1b75a4bde6a26b4f
  target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_23)
  target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>)
  
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+index c19aa66358fa37d8b234522c9a4592792b4e1b42..3d73fb379db382777434ed9ba6adef6e84808b02 100644
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -764,6 +764,14 @@ config USE_AUDIO_PROCESSOR
+         is not enabled because this project does not provide an NSNet model.
+         Requires ESP32-S3, ESP32-P4, or ESP32-S31 with PSRAM.
+ 
++config MULTINET_SPEECH_GATE
++    bool "Run MultiNet only during speech on a separate task"
++    depends on IDF_TARGET_ESP32S3 && USE_AUDIO_PROCESSOR && SPIRAM && !SEND_WAKE_WORD_DATA
++    default y if BOARD_TYPE_M5STACK_STACK_CHAN
++    help
++        For short custom wake phrases, use the AFE voice activity detector to
++        bound MultiNet work. Has no effect with WakeNet assets.
++
+ config USE_DEVICE_AEC
+     bool "Enable Device-Side AEC"
+     default n
 diff --git a/firmware/main/hal/board/battery_warnings.h b/firmware/main/hal/board/battery_warnings.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..d28ca903bf1db433ebf4e40ebc00a7e42db55e3d
@@ -2536,7 +2565,7 @@ index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47
  
  }  // namespace stackchan::motion
 diff --git a/firmware/patches/xiaozhi-esp32.patch b/firmware/patches/xiaozhi-esp32.patch
-index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a62c65da41 100644
+index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f35430e03 100644
 --- a/firmware/patches/xiaozhi-esp32.patch
 +++ b/firmware/patches/xiaozhi-esp32.patch
 @@ -1,5 +1,24 @@
@@ -2561,7 +2590,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 +          "aec": true
  diff --git a/main/application.cc b/main/application.cc
 -index 31de205..50096d8 100644
-+index 31de2051456cbea1be06d338ebb5c04df7966fe3..5df605c3d0d77bf3509552353cbf600d08f1bd5b 100644
++index 31de2051456cbea1be06d338ebb5c04df7966fe3..64657b44f81b99255bbf62cce8e1eefccb7d7b55 100644
  --- a/main/application.cc
  +++ b/main/application.cc
  @@ -1,4 +1,5 @@
@@ -2615,7 +2644,8 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 +         auto display = board.GetDisplay();
 +-        display->SetStatus(Lang::Strings::CHECKING_NEW_VERSION);
 ++        display->SetStatus(Lang::Strings::CONNECTING);
-+ 
+  
+-         // No new version, mark the current version as valid
 +         auto check = ota_->CheckVersion();
 +         if (!check) {
 +-            retry_count++;
@@ -2628,8 +2658,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 +             const auto& err = check.error();
 +             char error_message[160];
 +@@ -468,7 +475,7 @@ void Application::CheckNewVersion() {
-  
--         // No new version, mark the current version as valid
++ 
 +             char buffer[320];
 +             int alert_message_length =
 +-                snprintf(buffer, sizeof(buffer), Lang::Strings::CHECK_NEW_VERSION_FAILED,
@@ -2719,20 +2748,39 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
           if (!protocol_->OpenAudioChannel()) {
               // Return to idle so the device is not stuck in the connecting
               // state (not every failure path reports a network error)
-@@ -78,7 +210,7 @@ index 31de205..50096d8 100644
+@@ -78,7 +210,18 @@ index 31de205..50096d8 100644
               SetDeviceState(kDeviceStateIdle);
               return;
           }
 -@@ -970,6 +952,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
-+@@ -970,6 +959,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
++@@ -966,13 +955,26 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
++     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
++ 
++     if (!protocol_->IsAudioChannelOpened()) {
+++#if CONFIG_MULTINET_SPEECH_GATE
+++        // Give local feedback while the voice server is still connecting.
+++        auto* display = board.GetDisplay();
+++        if (display && !wake_word.empty()) {
+++            display->SetChatMessage("system", "......");
+++        }
+++#endif
++         if (!protocol_->OpenAudioChannel()) {
               // Return to idle so the device is not stuck in the connecting
               // state (not every failure path reports a network error), and
               // wake word detection is re-enabled by the idle state handler.
-@@ -86,11 +218,209 @@ index 31de205..50096d8 100644
+@@ -86,11 +229,217 @@ index 31de205..50096d8 100644
               SetDeviceState(kDeviceStateIdle);
               return;
           }
-+@@ -985,9 +975,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
+++#if CONFIG_MULTINET_SPEECH_GATE
+++        if (display && !wake_word.empty()) {
+++            display->SetChatMessage("system", "");
+++        }
+++#endif
++     }
++ 
++     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
++@@ -985,9 +987,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
 +     protocol_->SendWakeWordDetected(wake_word);
 +     SetListeningMode(GetDefaultListeningMode());
 + #else
@@ -2745,7 +2793,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 +     SetListeningMode(GetDefaultListeningMode());
 + #endif
 + }
-+@@ -1014,7 +1004,7 @@ void Application::HandleStateChangedEvent() {
++@@ -1014,7 +1016,7 @@ void Application::HandleStateChangedEvent() {
 +                 display->SetStatus(Lang::Strings::STANDBY);
 +                 display->ClearChatMessages();  // Clear messages first
 +                 display->SetEmotion(
@@ -2754,7 +2802,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 +             }
 +             audio_service_.EnableVoiceProcessing(false);
 +             audio_service_.EnableWakeWordDetection(true);
-+@@ -1025,6 +1015,7 @@ void Application::HandleStateChangedEvent() {
++@@ -1025,6 +1027,7 @@ void Application::HandleStateChangedEvent() {
 +             display->SetChatMessage("system", "");
 +             break;
 +         case kDeviceStateListening:
@@ -2762,7 +2810,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 +             display->SetStatus(Lang::Strings::LISTENING);
 +             display->SetEmotion("neutral");
 + 
-+@@ -1055,6 +1046,7 @@ void Application::HandleStateChangedEvent() {
++@@ -1055,6 +1058,7 @@ void Application::HandleStateChangedEvent() {
 +             break;
 +         case kDeviceStateNotifying:
 +             display->SetStatus(Lang::Strings::SPEAKING);
@@ -2770,7 +2818,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 +             audio_service_.EnableVoiceProcessing(false);
 +             audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
 +             break;
-+@@ -1098,6 +1090,99 @@ void Application::ConfigureWakeWordForListening() {
++@@ -1098,6 +1102,99 @@ void Application::ConfigureWakeWordForListening() {
 + #endif
 + }
 + 
@@ -2870,7 +2918,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 + void Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles) {
 +     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy()) {
 +         ESP_LOGW(TAG, "Ignoring notify message while device is busy");
-+@@ -1145,6 +1230,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
++@@ -1145,6 +1242,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
 + }
 + 
 + void Application::StopNotification() {
@@ -2940,7 +2988,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
       void CheckAssetsVersion();
       void CheckNewVersion();
       void InitializeProtocol();
-@@ -98,8 +428,80 @@ index f2b9a00..68f01d1 100644
+@@ -98,8 +447,462 @@ index f2b9a00..68f01d1 100644
       void SetListeningMode(ListeningMode mode);
       ListeningMode GetDefaultListeningMode() const;
       
@@ -3016,13 +3064,395 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 + };
 + 
 + struct DebugStatistics {
++diff --git a/main/audio/engines/afe_audio_engine.cc b/main/audio/engines/afe_audio_engine.cc
++index 3823d102be25f94b44e4d3e2fe69f8cb2d4e8d4d..3125b1f23295f38a5c5372650db10cdfb120f8e1 100644
++--- a/main/audio/engines/afe_audio_engine.cc
+++++ b/main/audio/engines/afe_audio_engine.cc
++@@ -12,6 +12,9 @@
++ 
++ #include "audio_service.h"
++ #include "wake_words/custom_wake_word.h"
+++#if CONFIG_MULTINET_SPEECH_GATE
+++#include "wake_words/speech_wake_word.h"
+++#endif
++ 
++ #define TAG "AfeAudioEngine"
++ 
++@@ -82,7 +85,11 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
++ 
++     if (multinet_model_name != nullptr) {
++         wake_detector_ = WakeDetector::kMultiNet;
+++#if CONFIG_MULTINET_SPEECH_GATE
+++        custom_wake_word_ = std::make_unique<SpeechWakeWord>();
+++#else
++         custom_wake_word_ = std::make_unique<CustomWakeWord>();
+++#endif
++         custom_wake_word_->OnWakeWordDetected([this](const std::string& wake_word) {
++             last_detected_wake_word_ = wake_word;
++             xEventGroupClearBits(event_group_, kWakeWordEnabled);
++@@ -443,7 +450,11 @@ void AfeAudioEngine::ProcessingTask() {
++ 
++ void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
++     if (wake_detector_ == WakeDetector::kMultiNet) {
+++#if CONFIG_MULTINET_SPEECH_GATE
+++        custom_wake_word_->FeedFrame(*result);
+++#else
++         custom_wake_word_->FeedMono(result->data, result->data_size / sizeof(int16_t));
+++#endif
++         return;
++     }
++ 
++diff --git a/main/audio/engines/afe_audio_engine.h b/main/audio/engines/afe_audio_engine.h
++index 789a7e61f93eb83f2914c752b4c56bf8dd89e814..8dd200a15deafa489ff0be9707b81766042fcf2c 100644
++--- a/main/audio/engines/afe_audio_engine.h
+++++ b/main/audio/engines/afe_audio_engine.h
++@@ -19,6 +19,7 @@
++ #include "wake_words/wake_word_audio_cache.h"
++ 
++ class CustomWakeWord;
+++class SpeechWakeWord;
++ 
++ class AfeAudioEngine : public AudioEngine {
++ public:
++@@ -81,7 +82,11 @@ private:
++     std::atomic<uint32_t> control_generation_{0};
++     WakeDetector wake_detector_ = WakeDetector::kNone;
++ 
+++#if CONFIG_MULTINET_SPEECH_GATE
+++    std::unique_ptr<SpeechWakeWord> custom_wake_word_;
+++#else
++     std::unique_ptr<CustomWakeWord> custom_wake_word_;
+++#endif
++     std::vector<std::string> wake_words_;
++     std::string last_detected_wake_word_;
++     std::vector<int16_t> input_buffer_;
++diff --git a/main/audio/wake_words/custom_wake_word.cc b/main/audio/wake_words/custom_wake_word.cc
++index 681d02c9c68b76c6faa7b641495c380fd7fca6e7..d47ccc2bd871a052af9387fabc47787626e7074c 100644
++--- a/main/audio/wake_words/custom_wake_word.cc
+++++ b/main/audio/wake_words/custom_wake_word.cc
++@@ -117,15 +117,32 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list)
++     }
++ 
++     multinet_ = esp_mn_handle_from_name(mn_name_);
+++    if (!multinet_ || commands_.empty()) {
+++        ESP_LOGE(TAG, "Missing MultiNet implementation or wake commands for %s", mn_name_);
+++        return false;
+++    }
++     multinet_model_data_ = multinet_->create(mn_name_, duration_);
+++    if (!multinet_model_data_) {
+++        ESP_LOGE(TAG, "Failed to create MultiNet model %s", mn_name_);
+++        return false;
+++    }
++     multinet_->set_det_threshold(multinet_model_data_, threshold_);
++-    input_buffer_.reserve(multinet_->get_samp_chunksize(multinet_model_data_));
++-    esp_mn_commands_clear();
++-    for (int i = 0; i < commands_.size(); i++) {
++-        esp_mn_commands_add(i + 1, commands_[i].command.c_str());
+++    input_buffer_.reserve(2 * multinet_->get_samp_chunksize(multinet_model_data_));
+++    if (esp_mn_commands_clear() != ESP_OK) {
+++        ESP_LOGE(TAG, "MultiNet command list is unavailable");
+++        return false;
++     }
++-    esp_mn_commands_update();
++-    
+++    for (size_t i = 0; i < commands_.size(); i++) {
+++        if (esp_mn_commands_add(i + 1, commands_[i].command.c_str()) != ESP_OK) {
+++            ESP_LOGE(TAG, "MultiNet rejected command %s", commands_[i].text.c_str());
+++            return false;
+++        }
+++    }
+++    if (esp_mn_commands_update() != nullptr) {
+++        ESP_LOGE(TAG, "MultiNet could not activate the wake commands");
+++        return false;
+++    }
+++
++     multinet_->print_active_speech_commands(multinet_model_data_);
++ #if CONFIG_SEND_WAKE_WORD_DATA
++     if (!wake_word_audio_cache_.Initialize(16000 * 2)) {
++@@ -189,10 +206,25 @@ void CustomWakeWord::FeedSamples(const int16_t* data, size_t samples, bool mono)
++         if (mn_state == ESP_MN_STATE_DETECTED) {
++             esp_mn_results_t *mn_result = multinet_->get_results(multinet_model_data_);
++             for (int i = 0; i < mn_result->num && running_; i++) {
++-                ESP_LOGI(TAG, "Custom wake word detected: command_id=%d, string=%s, prob=%f", 
++-                        mn_result->command_id[i], mn_result->string, mn_result->prob[i]);
++-                auto& command = commands_[mn_result->command_id[i] - 1];
+++                const int id = mn_result->command_id[i];
+++                if (id < 1 || static_cast<size_t>(id) > commands_.size()) {
+++                    continue;
+++                }
+++                auto& command = commands_[id - 1];
+++                // MultiNet ranks matches by probability. An ignored phrase must not
+++                // fall through to a lower-ranked wake candidate or wake on its tail.
+++                if (command.action == "ignore") {
+++                    ESP_LOGI(TAG, "Ignored phrase: %s, prob=%f", command.text.c_str(),
+++                             mn_result->prob[i]);
+++#if CONFIG_MULTINET_SPEECH_GATE
+++                    running_ = false;  // BeginSpeechWindow re-arms on the next utterance.
+++                    input_buffer_.clear();
+++#endif
+++                    break;
+++                }
++                 if (command.action == "wake") {
+++                    ESP_LOGI(TAG, "Custom wake word detected: command_id=%d, string=%s, prob=%f",
+++                             id, command.text.c_str(), mn_result->prob[i]);
++                     last_detected_wake_word_ = command.text;
++                     running_ = false;
++                     input_buffer_.clear();
++diff --git a/main/audio/wake_words/custom_wake_word.h b/main/audio/wake_words/custom_wake_word.h
++index 83283d95df3023b7cd3515441b4e48b860b98c60..bf7cb9c46d8a3fbf040837608ba8ecdd358cde2e 100644
++--- a/main/audio/wake_words/custom_wake_word.h
+++++ b/main/audio/wake_words/custom_wake_word.h
++@@ -36,6 +36,14 @@ public:
++     bool GetWakeWordOpus(std::vector<uint8_t>& opus);
++     const std::string& GetLastDetectedWakeWord() const { return last_detected_wake_word_; }
++ 
+++protected:
+++    // Called by the sole inference task, between independent speech windows.
+++    void BeginSpeechWindow() {
+++        input_buffer_.clear();
+++        multinet_->clean(multinet_model_data_);
+++        running_ = true;
+++    }
+++
++ private:
++     struct Command {
++         std::string command;
++diff --git a/main/audio/wake_words/speech_wake_word.cc b/main/audio/wake_words/speech_wake_word.cc
++new file mode 100644
++index 0000000000000000000000000000000000000000..feb0d354087652e8810a95304e00aa03c809e1f1
++--- /dev/null
+++++ b/main/audio/wake_words/speech_wake_word.cc
++@@ -0,0 +1,128 @@
+++#include "speech_wake_word.h"
+++
+++#include <esp_log.h>
+++#include <freertos/idf_additions.h>
+++
+++#include <algorithm>
+++#include <iterator>
+++
+++SpeechWakeWord::~SpeechWakeWord() {
+++    Stop();
+++    if (worker_) {
+++        // Wait for any in-flight detect() before releasing the model or queue.
+++        Block end{};
+++        xQueueSend(queue_, &end, portMAX_DELAY);
+++        while (eTaskGetState(worker_) != eSuspended) {
+++            vTaskDelay(1);
+++        }
+++        vTaskDeleteWithCaps(worker_);
+++    }
+++    if (queue_) {
+++        vQueueDeleteWithCaps(queue_);
+++    }
+++}
+++
+++bool SpeechWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models) {
+++    if (!CustomWakeWord::Initialize(codec, models)) {
+++        return false;
+++    }
+++    CustomWakeWord::OnWakeWordDetected([this](const std::string&) { match_ = worker_session_; });
+++    // About one second of backlog. The worker drains it concurrently with capture.
+++    queue_ = xQueueCreateWithCaps(64, sizeof(Block), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+++    if (!queue_ ||
+++        xTaskCreateWithCaps([](void* arg) { static_cast<SpeechWakeWord*>(arg)->Run(); }, "wake_mn",
+++                            6144, this, 2, &worker_, MALLOC_CAP_SPIRAM) != pdPASS) {
+++        ESP_LOGE("SpeechWakeWord", "Failed to allocate MultiNet worker");
+++        return false;
+++    }
+++    ESP_LOGI("SpeechWakeWord", "MultiNet speech gate enabled");
+++    return true;
+++}
+++
+++void SpeechWakeWord::Start() { session_.fetch_or(1); }
+++
+++void SpeechWakeWord::Stop() {
+++    auto active = session_.load();
+++    if (active & 1) {
+++        session_.compare_exchange_strong(active, active + 1);
+++    }
+++}
+++
+++void SpeechWakeWord::OnWakeWordDetected(std::function<void(const std::string&)> callback) {
+++    callback_ = std::move(callback);
+++}
+++
+++bool SpeechWakeWord::Enqueue(const int16_t* data, size_t count, bool& begin) {
+++    Block block{};
+++    while (count) {
+++        block.session = input_session_;
+++        block.begin = begin;
+++        block.count = std::min(count, std::size(block.data));
+++        std::copy_n(data, block.count, block.data);
+++        if (xQueueSend(queue_, &block, 0) != pdTRUE) {
+++            window_.DropUntilQuiet();
+++            ESP_LOGW("SpeechWakeWord", "Skipped remainder of speech window");
+++            return false;
+++        }
+++        begin = false;
+++        data += block.count;
+++        count -= block.count;
+++    }
+++    return true;
+++}
+++
+++void SpeechWakeWord::FeedFrame(const afe_fetch_result_t& frame) {
+++    auto session = session_.load();
+++    if (!(session & 1)) {
+++        return;
+++    }
+++    if (session != input_session_) {
+++        input_session_ = session;
+++        window_ = {};
+++    }
+++    // Publish on the AFE task as before. The worker stops updating the word after a match.
+++    if (match_.load() == session) {
+++        if (session_.compare_exchange_strong(session, session + 1) && callback_) {
+++            callback_(GetLastDetectedWakeWord());
+++        }
+++        return;
+++    }
+++    if (!frame.data || frame.data_size <= 0) {
+++        return;
+++    }
+++    const size_t count = frame.data_size / sizeof(int16_t);
+++    const auto action = window_.Advance(frame.vad_state == VAD_SPEECH, count);
+++    if (action == SpeechWindow::Action::Skip) {
+++        return;
+++    }
+++    bool begin = action == SpeechWindow::Action::Begin;
+++    // ESP-SR caches the start of speech while the VAD is deciding. Keep the initial "Hi".
+++    if (begin && frame.vad_cache && frame.vad_cache_size > 0 &&
+++        !Enqueue(frame.vad_cache, frame.vad_cache_size / sizeof(int16_t), begin)) {
+++        return;
+++    }
+++    Enqueue(frame.data, count, begin);
+++}
+++
+++void SpeechWakeWord::Run() {
+++    Block block;
+++    unsigned blocks = 0;
+++    while (xQueueReceive(queue_, &block, portMAX_DELAY) == pdTRUE && block.count) {
+++        if (block.session != session_.load() || block.session == match_.load()) {
+++            continue;
+++        }
+++        if (block.begin) {
+++            worker_session_ = block.session;
+++            BeginSpeechWindow();
+++        }
+++        if (worker_session_ == block.session) {
+++            FeedMono(block.data, block.count);
+++            // An extended backlog must still leave time for idle tasks on both cores.
+++            if (++blocks == 8) {
+++                blocks = 0;
+++                vTaskDelay(1);
+++            }
+++        }
+++    }
+++    vTaskSuspend(nullptr);
+++}
++diff --git a/main/audio/wake_words/speech_wake_word.h b/main/audio/wake_words/speech_wake_word.h
++new file mode 100644
++index 0000000000000000000000000000000000000000..b5adb41b7a5f770486acdc04c2dd2d2e36d9d1eb
++--- /dev/null
+++++ b/main/audio/wake_words/speech_wake_word.h
++@@ -0,0 +1,39 @@
+++#pragma once
+++
+++#include <esp_afe_sr_iface.h>
+++#include <freertos/queue.h>
+++
+++#include "custom_wake_word.h"
+++#include "speech_window.h"
+++
+++// AFE never waits for MultiNet. One worker owns the model, including its partial input frame.
+++class SpeechWakeWord final : public CustomWakeWord {
+++public:
+++    ~SpeechWakeWord() override;
+++    bool Initialize(AudioCodec* codec, srmodel_list_t* models) override;
+++    void Start() override;
+++    void Stop() override;
+++    void OnWakeWordDetected(std::function<void(const std::string&)> callback) override;
+++    void FeedFrame(const afe_fetch_result_t& frame);
+++
+++private:
+++    struct Block {
+++        uint32_t session;
+++        uint16_t count;
+++        bool begin;
+++        int16_t data[256];
+++    };
+++
+++    QueueHandle_t queue_ = nullptr;
+++    TaskHandle_t worker_ = nullptr;
+++    // Odd sessions are listening. Every disable invalidates already queued frames and results.
+++    std::atomic<uint32_t> session_{0};
+++    std::atomic<uint32_t> match_{0};
+++    uint32_t input_session_ = 0;
+++    uint32_t worker_session_ = 0;
+++    SpeechWindow window_;
+++    std::function<void(const std::string&)> callback_;
+++
+++    bool Enqueue(const int16_t* data, size_t count, bool& begin);
+++    void Run();
+++};
++diff --git a/main/audio/wake_words/speech_window.h b/main/audio/wake_words/speech_window.h
++new file mode 100644
++index 0000000000000000000000000000000000000000..38b6d8f3498bfd27a7dd81debad30c7025f41d3b
++--- /dev/null
+++++ b/main/audio/wake_words/speech_window.h
++@@ -0,0 +1,44 @@
+++#pragma once
+++
+++#include <cstddef>
+++
+++// Only the AFE fetch task advances this gate. Count 16 kHz samples, not scheduler ticks.
+++class SpeechWindow {
+++public:
+++    enum class Action { Skip, Begin, Continue };
+++
+++    Action Advance(bool speech, size_t samples) {
+++        if (!samples) {
+++            return Action::Skip;
+++        }
+++        if (speech) {
+++            quiet_ = 0;
+++        } else {
+++            if (quiet_ >= kTail) {
+++                return Action::Skip;
+++            }
+++            quiet_ += samples;
+++        }
+++
+++        // Long speech or a full queue must not keep the recognizer permanently busy.
+++        const bool begin = remaining_ == kLimit;
+++        const bool feed = remaining_ > 0;
+++        remaining_ = samples < remaining_ ? remaining_ - samples : 0;
+++        if (quiet_ >= kTail) {
+++            remaining_ = kLimit;
+++        }
+++        return !feed ? Action::Skip : begin ? Action::Begin : Action::Continue;
+++    }
+++
+++    void DropUntilQuiet() {
+++        if (quiet_ < kTail) {
+++            remaining_ = 0;
+++        }
+++    }
+++
+++private:
+++    static constexpr size_t kLimit = 16000 * 2;
+++    static constexpr size_t kTail = 16000 * 400 / 1000;
+++    size_t quiet_ = kTail;
+++    size_t remaining_ = kLimit;
+++};
  diff --git a/main/boards/common/esp_video.cc b/main/boards/common/esp_video.cc
 -index 2f31a49..4cf6f63 100644
 +index 2f31a49aed993a033ecd20c40a70b8df78ca16c4..9ddb972718a6510a1afdb8eed71ddab8d20d2110 100644
  --- a/main/boards/common/esp_video.cc
  +++ b/main/boards/common/esp_video.cc
  @@ -1,6 +1,7 @@
-@@ -110,39 +512,41 @@ index 2f31a49..4cf6f63 100644
+@@ -110,39 +913,41 @@ index 2f31a49..4cf6f63 100644
   #include <errno.h>
   #include <fcntl.h>
   #include <sys/ioctl.h>
@@ -3074,7 +3504,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
           return false;
       }
   
-@@ -151,7 +555,7 @@ index 2f31a49..4cf6f63 100644
+@@ -151,7 +956,7 @@ index 2f31a49..4cf6f63 100644
           struct v4l2_buffer buf = {};
           buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
           buf.memory = V4L2_MEMORY_MMAP;
@@ -3083,7 +3513,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
               ESP_LOGE(TAG, "VIDIOC_DQBUF failed");
               return false;
           }
-@@ -160,7 +564,7 @@ index 2f31a49..4cf6f63 100644
+@@ -160,7 +965,7 @@ index 2f31a49..4cf6f63 100644
               // 保存帧副本到PSRAM
               if (frame_.data) {
                   heap_caps_free(frame_.data);
@@ -3092,7 +3522,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
           }
       }
   
-@@ -170,9 +574,31 @@ index 2f31a49..4cf6f63 100644
+@@ -170,9 +975,31 @@ index 2f31a49..4cf6f63 100644
       // 显示预览图片
       auto display = Board::GetInstance().GetDisplay();
       if (display != nullptr) {
@@ -3127,7 +3557,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
   std::expected<std::string, std::string> EspVideo::Explain(const std::string& question) {
  +    std::lock_guard<std::recursive_mutex> lock(capture_mutex_);
  +    if (!frame_.data || frame_.len == 0)
-@@ -180,10 +606,14 @@ index 2f31a49..4cf6f63 100644
+@@ -180,10 +1007,14 @@ index 2f31a49..4cf6f63 100644
       if (explain_url_.empty()) {
           return std::unexpected("Image explain URL or token is not set");
       }
@@ -3145,7 +3575,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  -    // We spawn a thread to encode the image to JPEG using optimized encoder (cost about 500ms and
  -    // 8KB SRAM)
  -    encoder_thread_ = std::thread([this, jpeg_queue]() {
-@@ -201,6 +631,34 @@ index 2f31a49..4cf6f63 100644
+@@ -201,6 +1032,34 @@ index 2f31a49..4cf6f63 100644
  -                    if (chunk.data == nullptr) {
  -                        ESP_LOGE(TAG, "Failed to allocate %zu bytes for JPEG chunk", len);
  -                        chunk.len = 0;
@@ -3180,7 +3610,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  +    auto log_memory = [](const char* stage) {
  +        constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
  +        ESP_LOGI(
-@@ -211,108 +669,47 @@ index 2f31a49..4cf6f63 100644
+@@ -211,108 +1070,47 @@ index 2f31a49..4cf6f63 100644
  +            static_cast<unsigned>(heap_caps_get_minimum_free_size(internal)),
  +            static_cast<unsigned>(heap_caps_get_largest_free_block(internal)),
  +            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
@@ -3309,7 +3739,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
           return std::unexpected("Failed to connect to explain URL");
       }
  +    log_memory("http_connected");
-@@ -325,16 +722,66 @@ index 2f31a49..4cf6f63 100644
+@@ -325,16 +1123,66 @@ index 2f31a49..4cf6f63 100644
               return true;
           }
           return false;
@@ -3381,7 +3811,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
           return std::unexpected("Failed to upload photo");
       }
   
-@@ -354,7 +801,7 @@ index 2f31a49..4cf6f63 100644
+@@ -354,7 +1202,7 @@ index 2f31a49..4cf6f63 100644
  +            if (result.empty())
  +                return std::unexpected("Empty image service response");
  +            ESP_LOGI(TAG, "Image explanation complete: jpeg_bytes=%u, response_bytes=%u",
@@ -3390,7 +3820,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  +            return result;
  +        }
  +        result.append(buffer, *count);
-@@ -371,27 +818,37 @@ index 2f31a49..4cf6f63 100644
+@@ -371,27 +1219,37 @@ index 2f31a49..4cf6f63 100644
  +    return std::unexpected("Image service response timed out");
   }
  diff --git a/main/boards/common/esp_video.h b/main/boards/common/esp_video.h
@@ -3413,11 +3843,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
 + #include <freertos/FreeRTOS.h>
 +-#include <freertos/queue.h>
 ++#include <freertos/task.h>
-+ 
+  
 + #include "camera.h"
 + #include "esp_video_init.h"
 + #include "jpg/image_to_jpeg.h"
-  
++ 
 +-struct JpegChunk {
 +-    uint8_t* data;
 +-    size_t len;
@@ -3434,7 +3864,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
           uint16_t height = 0;
           v4l2_pix_fmt_t format = 0;
       } frame_;
-@@ -402,8 +859,16 @@ index f36d26a..0f3f383 100644
+@@ -402,8 +1260,16 @@ index f36d26a..0f3f383 100644
       v4l2_pix_fmt_t sensor_format_ = 0;
   #ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
       uint16_t sensor_width_ = 0;
@@ -3452,7 +3882,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  --- a/main/boards/common/i2c_device.cc
  +++ b/main/boards/common/i2c_device.cc
  @@ -52,3 +52,7 @@ esp_err_t I2cDevice::ResetBus(const char* reason) {
-@@ -415,7 +880,7 @@ index 9d1ff25..a94807f 100644
+@@ -415,7 +1281,7 @@ index 9d1ff25..a94807f 100644
  +    return i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, length, 100);
  +}
  diff --git a/main/boards/common/i2c_device.h b/main/boards/common/i2c_device.h
@@ -3461,7 +3891,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  --- a/main/boards/common/i2c_device.h
  +++ b/main/boards/common/i2c_device.h
  @@ -15,6 +15,7 @@ protected:
-@@ -426,8 +891,23 @@ index f20185a..2c339f8 100644
+@@ -426,8 +1292,23 @@ index f20185a..2c339f8 100644
       void ReadRegs(uint8_t reg, uint8_t* buffer, size_t length);
       esp_err_t ResetBus(const char* reason);
   };
@@ -3486,7 +3916,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  --- a/main/boards/common/wifi_board.h
  +++ b/main/boards/common/wifi_board.h
  @@ -29,7 +29,7 @@ protected:
-@@ -440,7 +920,7 @@ index 7ee973c..8de99db 100644
+@@ -440,7 +1321,7 @@ index 7ee973c..8de99db 100644
       /**
        * WiFi connection timeout callback
  diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.cc b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
@@ -3495,7 +3925,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  --- a/main/boards/m5stack/core-s3/cores3_audio_codec.cc
  +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
  @@ -1,20 +1,24 @@
-@@ -523,7 +1003,7 @@ index 84c4af6..97339c3 100644
+@@ -523,7 +1404,7 @@ index 84c4af6..97339c3 100644
  +    return written;
   }
  diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.h b/main/boards/m5stack/core-s3/cores3_audio_codec.h
@@ -3504,7 +3934,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  --- a/main/boards/m5stack/core-s3/cores3_audio_codec.h
  +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.h
  @@ -25,8 +25,9 @@ private:
-@@ -538,8 +1018,128 @@ index 4b034b4..1028e73 100644
+@@ -538,8 +1419,128 @@ index 4b034b4..1028e73 100644
       virtual ~CoreS3AudioCodec();
   
       virtual void SetOutputVolume(int volume) override;
@@ -3634,7 +4064,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  --- a/main/ota.cc
  +++ b/main/ota.cc
  @@ -132,19 +132,12 @@ NetworkResult<> Ota::CheckVersion() {
-@@ -566,7 +1166,7 @@ index 124d333..5d0c002 100644
+@@ -566,7 +1567,7 @@ index 124d333..5d0c002 100644
           if (cJSON_IsString(challenge)) {
               activation_challenge_ = challenge->valuestring;
  diff --git a/main/ota.h b/main/ota.h
@@ -3643,7 +4073,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..9ac0ada3f788773f387c35e9e88181a6
  --- a/main/ota.h
  +++ b/main/ota.h
  @@ -21,7 +21,7 @@ public:
-@@ -598,3 +1198,207 @@ index eda3fd7..ce17ee5 100644
+@@ -598,3 +1599,207 @@ index eda3fd7..ce17ee5 100644
       bool has_serial_number_ = false;
       bool has_activation_challenge_ = false;
       std::string current_version_;
@@ -3864,10 +4294,22 @@ index e0b4d516893a8067459327540d37c5c4ef94f592..99393fa92690b6a77b310e8351acb02e
  CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
  CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 diff --git a/firmware/tests/CMakeLists.txt b/firmware/tests/CMakeLists.txt
-index df2ecb5341eeec8ee573c290365eb3d49187f3ef..a36806ada89a54358ff3e3c76e5dfa57195827f6 100644
+index df2ecb5341eeec8ee573c290365eb3d49187f3ef..3ff7f484e60e247171733105d081779a0caf989e 100644
 --- a/firmware/tests/CMakeLists.txt
 +++ b/firmware/tests/CMakeLists.txt
-@@ -16,3 +16,39 @@ target_include_directories(motion_math_test PRIVATE
+@@ -4,6 +4,11 @@ project(stackchan_firmware_tests LANGUAGES CXX)
+ 
+ enable_testing()
+ 
++add_executable(speech_window_test speech_window_test.cpp)
++target_include_directories(speech_window_test PRIVATE ../xiaozhi-esp32/main/audio/wake_words)
++target_compile_features(speech_window_test PRIVATE cxx_std_17)
++add_test(NAME speech_window_test COMMAND speech_window_test)
++
+ add_executable(motion_math_test
+     motion_math_test.cpp
+     ../main/stackchan/motion/motion_math.cpp
+@@ -16,3 +21,39 @@ target_include_directories(motion_math_test PRIVATE
  target_compile_features(motion_math_test PRIVATE cxx_std_17)
  
  add_test(NAME motion_math_test COMMAND $<TARGET_FILE:motion_math_test>)
@@ -4831,6 +5273,54 @@ index 0000000000000000000000000000000000000000..f61bf0a688ec7381876e9ea6e0d4452a
 +    Fill(points, kMouthPoints, screen.data(), 320, 240);
 +    std::printf("P5\n320 240\n255\n");
 +    return std::fwrite(screen.data(), 1, screen.size(), stdout) == screen.size() ? 0 : 1;
++}
+diff --git a/firmware/tests/speech_window_test.cpp b/firmware/tests/speech_window_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f703fc81cf582003ba9fb983dbabd46e16015021
+--- /dev/null
++++ b/firmware/tests/speech_window_test.cpp
+@@ -0,0 +1,42 @@
++#include "speech_window.h"
++
++#include <cassert>
++
++int main() {
++    using Action = SpeechWindow::Action;
++    SpeechWindow gate;
++    constexpr size_t frame = 160;  // 10 ms at 16 kHz
++    assert(gate.Advance(true, 0) == Action::Skip);
++    for (int i = 0; i < 6000; ++i) {
++        assert(gate.Advance(false, frame) == Action::Skip);
++    }
++
++    // A pause between "Hi" and "Adam" stays inside a single window.
++    assert(gate.Advance(true, frame) == Action::Begin);
++    assert(gate.Advance(false, 3200) == Action::Continue);
++    assert(gate.Advance(true, frame) == Action::Continue);
++    assert(gate.Advance(false, 6400) == Action::Continue);
++    assert(gate.Advance(false, frame) == Action::Skip);
++
++    // Noise classified as speech cannot continuously run the model.
++    assert(gate.Advance(true, frame) == Action::Begin);
++    for (int i = 1; i < 200; ++i) {
++        assert(gate.Advance(true, frame) == Action::Continue);
++    }
++    assert(gate.Advance(true, frame) == Action::Skip);
++    assert(gate.Advance(false, 6399) == Action::Skip);
++    assert(gate.Advance(true, frame) == Action::Skip);
++    assert(gate.Advance(false, 6400) == Action::Skip);
++    assert(gate.Advance(true, frame) == Action::Begin);
++
++    // On overflow never stitch discontinuous samples together.
++    gate.DropUntilQuiet();
++    assert(gate.Advance(true, frame) == Action::Skip);
++    assert(gate.Advance(false, 6400) == Action::Skip);
++    assert(gate.Advance(true, frame) == Action::Begin);
++    assert(gate.Advance(false, 6400) == Action::Continue);
++    gate.DropUntilQuiet();  // a full queue on the final tail frame
++    assert(gate.Advance(true, frame) == Action::Begin);
++    gate = {};
++    assert(gate.Advance(false, frame) == Action::Skip);
 +}
 diff --git a/firmware/tests/stubs/hal/hal.h b/firmware/tests/stubs/hal/hal.h
 new file mode 100644

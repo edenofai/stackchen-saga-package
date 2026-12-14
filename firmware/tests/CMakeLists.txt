@@ -4,6 +4,11 @@ project(stackchan_firmware_tests LANGUAGES CXX)
 
 enable_testing()
 
+add_executable(speech_window_test speech_window_test.cpp)
+target_include_directories(speech_window_test PRIVATE ../xiaozhi-esp32/main/audio/wake_words)
+target_compile_features(speech_window_test PRIVATE cxx_std_17)
+add_test(NAME speech_window_test COMMAND speech_window_test)
+
 add_executable(motion_math_test
     motion_math_test.cpp
     ../main/stackchan/motion/motion_math.cpp

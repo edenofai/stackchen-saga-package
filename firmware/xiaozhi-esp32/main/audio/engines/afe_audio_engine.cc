@@ -12,6 +12,9 @@
 
 #include "audio_service.h"
 #include "wake_words/custom_wake_word.h"
+#if CONFIG_MULTINET_SPEECH_GATE
+#include "wake_words/speech_wake_word.h"
+#endif
 
 #define TAG "AfeAudioEngine"
 
@@ -82,7 +85,11 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
 
     if (multinet_model_name != nullptr) {
         wake_detector_ = WakeDetector::kMultiNet;
+#if CONFIG_MULTINET_SPEECH_GATE
+        custom_wake_word_ = std::make_unique<SpeechWakeWord>();
+#else
         custom_wake_word_ = std::make_unique<CustomWakeWord>();
+#endif
         custom_wake_word_->OnWakeWordDetected([this](const std::string& wake_word) {
             last_detected_wake_word_ = wake_word;
             xEventGroupClearBits(event_group_, kWakeWordEnabled);
@@ -443,7 +450,11 @@ void AfeAudioEngine::ProcessingTask() {
 
 void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
     if (wake_detector_ == WakeDetector::kMultiNet) {
+#if CONFIG_MULTINET_SPEECH_GATE
+        custom_wake_word_->FeedFrame(*result);
+#else
         custom_wake_word_->FeedMono(result->data, result->data_size / sizeof(int16_t));
+#endif
         return;
     }
 

@@ -955,6 +955,13 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
 
     if (!protocol_->IsAudioChannelOpened()) {
+#if CONFIG_MULTINET_SPEECH_GATE
+        // Give local feedback while the voice server is still connecting.
+        auto* display = board.GetDisplay();
+        if (display && !wake_word.empty()) {
+            display->SetChatMessage("system", "......");
+        }
+#endif
         if (!protocol_->OpenAudioChannel()) {
             // Return to idle so the device is not stuck in the connecting
             // state (not every failure path reports a network error), and
@@ -963,6 +970,11 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
             SetDeviceState(kDeviceStateIdle);
             return;
         }
+#if CONFIG_MULTINET_SPEECH_GATE
+        if (display && !wake_word.empty()) {
+            display->SetChatMessage("system", "");
+        }
+#endif
     }
 
     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());

@@ -141,6 +141,16 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)
 
+## Experimental “Hi Adam” wake phrase
+
+On our test robot, running English MultiNet continuously overloaded the original Saga v0.2 app. Keep the original “Hi StackChan” assets on that app. The [test firmware](firmware/README.md) built from this checkout uses voice activity detection and a separate worker for short MultiNet commands. The standard WakeNet path stays active with the original assets.
+
+To prepare a test image from a saved StackChan assets partition, run `python3 tools/build_hi_adam.py --base-assets /path/to/original/assets.bin` with Python 3.11 or newer. This downloads the pinned ESP-SR archive on the first run, preserves the display files, and writes `firmware/build/hi-adam-assets.bin`. The default threshold is 20. Higher values reduce sensitivity. The builder never writes to the robot.
+
+For hardware testing, install the verified test app first. The `assets` command in [robot_ota.py](tools/robot_ota.py) checks for the speech gate before accepting MultiNet assets. Keep the original backup for rollback. Restore the original assets before reverting the app.
+
+In AI.AGENT, wait for `Activation done` and `MultiNet speech gate enabled` in the USB log. From idle, say “Hi Adam” and pause. Look for `Wake word detected: Hi Adam` in the log and six dots (`......`) on screen while the robot connects. A spoken greeting depends on the bridge.
+
 ## For contributors
 
 The bridge connects StackChan to the Local and Realtime backends. Both share the same device tools and `stay_quiet()`, which keeps StackChan silent when speech isn’t meant for it. Local also offers `speak()`; Realtime speaks natively. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [People](src/stackchan/memory.py) · [Console](src/stackchan/admin/) · [Patch notes](docs/saga-patch.md)

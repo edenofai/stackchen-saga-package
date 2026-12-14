@@ -151,6 +151,9 @@ if(CONFIG_IDF_TARGET_ESP32S3 OR CONFIG_IDF_TARGET_ESP32P4)
     list(APPEND SOURCES "${XIAOZHI_MAIN_DIR}/audio/engines/afe_audio_engine.cc"
                         "${XIAOZHI_MAIN_DIR}/audio/wake_words/custom_wake_word.cc"
                         "${XIAOZHI_MAIN_DIR}/audio/wake_words/wake_word_audio_cache.cc")
+    if(CONFIG_MULTINET_SPEECH_GATE)
+        list(APPEND SOURCES "${XIAOZHI_MAIN_DIR}/audio/wake_words/speech_wake_word.cc")
+    endif()
 else()
     list(APPEND SOURCES "${XIAOZHI_MAIN_DIR}/audio/engines/lite_audio_engine.cc"
                         "${XIAOZHI_MAIN_DIR}/audio/wake_words/esp_wake_word.cc")

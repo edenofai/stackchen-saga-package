@@ -117,15 +117,32 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     }
 
     multinet_ = esp_mn_handle_from_name(mn_name_);
-    multinet_model_data_ = multinet_->create(mn_name_, duration_);
-    multinet_->set_det_threshold(multinet_model_data_, threshold_);
-    input_buffer_.reserve(multinet_->get_samp_chunksize(multinet_model_data_));
-    esp_mn_commands_clear();
-    for (int i = 0; i < commands_.size(); i++) {
-        esp_mn_commands_add(i + 1, commands_[i].command.c_str());
+    if (!multinet_ || commands_.empty()) {
+        ESP_LOGE(TAG, "Missing MultiNet implementation or wake commands for %s", mn_name_);
+        return false;
     }
-    esp_mn_commands_update();
-    
+    multinet_model_data_ = multinet_->create(mn_name_, duration_);
+    if (!multinet_model_data_) {
+        ESP_LOGE(TAG, "Failed to create MultiNet model %s", mn_name_);
+        return false;
+    }
+    multinet_->set_det_threshold(multinet_model_data_, threshold_);
+    input_buffer_.reserve(2 * multinet_->get_samp_chunksize(multinet_model_data_));
+    if (esp_mn_commands_clear() != ESP_OK) {
+        ESP_LOGE(TAG, "MultiNet command list is unavailable");
+        return false;
+    }
+    for (size_t i = 0; i < commands_.size(); i++) {
+        if (esp_mn_commands_add(i + 1, commands_[i].command.c_str()) != ESP_OK) {
+            ESP_LOGE(TAG, "MultiNet rejected command %s", commands_[i].text.c_str());
+            return false;
+        }
+    }
+    if (esp_mn_commands_update() != nullptr) {
+        ESP_LOGE(TAG, "MultiNet could not activate the wake commands");
+        return false;
+    }
+
     multinet_->print_active_speech_commands(multinet_model_data_);
 #if CONFIG_SEND_WAKE_WORD_DATA
     if (!wake_word_audio_cache_.Initialize(16000 * 2)) {
@@ -189,10 +206,25 @@ void CustomWakeWord::FeedSamples(const int16_t* data, size_t samples, bool mono)
         if (mn_state == ESP_MN_STATE_DETECTED) {
             esp_mn_results_t *mn_result = multinet_->get_results(multinet_model_data_);
             for (int i = 0; i < mn_result->num && running_; i++) {
-                ESP_LOGI(TAG, "Custom wake word detected: command_id=%d, string=%s, prob=%f", 
-                        mn_result->command_id[i], mn_result->string, mn_result->prob[i]);
-                auto& command = commands_[mn_result->command_id[i] - 1];
+                const int id = mn_result->command_id[i];
+                if (id < 1 || static_cast<size_t>(id) > commands_.size()) {
+                    continue;
+                }
+                auto& command = commands_[id - 1];
+                // MultiNet ranks matches by probability. An ignored phrase must not
+                // fall through to a lower-ranked wake candidate or wake on its tail.
+                if (command.action == "ignore") {
+                    ESP_LOGI(TAG, "Ignored phrase: %s, prob=%f", command.text.c_str(),
+                             mn_result->prob[i]);
+#if CONFIG_MULTINET_SPEECH_GATE
+                    running_ = false;  // BeginSpeechWindow re-arms on the next utterance.
+                    input_buffer_.clear();
+#endif
+                    break;
+                }
                 if (command.action == "wake") {
+                    ESP_LOGI(TAG, "Custom wake word detected: command_id=%d, string=%s, prob=%f",
+                             id, command.text.c_str(), mn_result->prob[i]);
                     last_detected_wake_word_ = command.text;
                     running_ = false;
                     input_buffer_.clear();

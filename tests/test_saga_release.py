@@ -31,6 +31,10 @@ class SagaReleaseTest(unittest.TestCase):
     def test_wake_word_reaches_the_bridge_in_place_of_the_chime(self):
         app = (XIAOZHI / "application.cc").read_text()
         invoke = app.split("void Application::ContinueWakeWordInvoke(", 1)[1].split("\n}", 1)[0]
+        before, after = invoke.split("if (!protocol_->OpenAudioChannel())", 1)
+        self.assertIn('display->SetChatMessage("system", "......");', before)
+        self.assertNotIn('display->SetChatMessage("system", wake_word.c_str());', invoke)
+        self.assertIn('display->SetChatMessage("system", "");', after)
         compiled = invoke.split("#else", 1)[1].split("#endif", 1)[0]  # Saga builds without SEND_WAKE_WORD_DATA
         self.assertIn("protocol_->SendWakeWordDetected(wake_word);", compiled)
         self.assertNotIn("play_popup_on_listening_", compiled)
