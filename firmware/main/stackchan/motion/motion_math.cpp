@@ -34,6 +34,13 @@ int radiansToTenthsOfDegrees(float radians)
 
 }  // namespace
 
+MotionAngles standbyTurn(MotionAngles current, MotionAngles target)
+{
+    // Ease back from even a far-off gaze by at most 10 degrees horizontally and 5 vertically per turn.
+    return {std::clamp(target.yaw, current.yaw - 100, current.yaw + 100),
+            std::clamp(target.pitch, current.pitch - 50, current.pitch + 50)};
+}
+
 int mapNormalizedValueToAngle(float value, int minimum, int maximum)
 {
     return static_cast<int>(mapRange(clampNormalized(value), -1.0f, 1.0f, static_cast<float>(minimum), static_cast<float>(maximum)));

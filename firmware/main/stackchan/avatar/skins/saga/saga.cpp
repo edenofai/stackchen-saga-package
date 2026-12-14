@@ -208,10 +208,13 @@ void SagaMouth::setRotation(int rotation)
 
 void SagaMouth::setEmotion(const Emotion& emotion)
 {
-    if (getIgnoreEmotion()) {
+    if (getIgnoreEmotion() || _mood == static_cast<Mood>(emotion)) {
         return;
     }
     _mood = static_cast<Mood>(emotion);
+    if (_mood == Mood::Sleepy) {
+        _sleep_start_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000) + eye::kCutMs;
+    }
 }
 
 void SagaMouth::setVisible(bool visible)
@@ -232,6 +235,10 @@ void SagaMouth::_update()
     }
 
     MouthPose goal = MouthGoal(viseme, _mood);
+    if (_mood == Mood::Sleepy) {
+        const auto elapsed = static_cast<int32_t>(static_cast<uint32_t>(now / 1000) - _sleep_start_ms);
+        goal.y -= eye::SleepLift(elapsed) / eye::kScale;
+    }
     goal.tilt += _tilt;
     const float rate = viseme == Viseme::Rest ? MouthMotion::kRest : MouthMotion::kSpeech;
     const MouthPose& pose = _motion.step(goal, rate, viseme == Viseme::Closed, seconds);

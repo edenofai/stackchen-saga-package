@@ -78,7 +78,7 @@ void TestChanges()
             if (from == to) continue;
             for (bool left : {false, true}) {
                 // The from-look mid-blink or mid-glance must close from where its lids are.
-                for (uint32_t at : {3000u, 1440u, 1560u, 5240u, 5360u}) {
+                for (uint32_t at : {3000u, 1440u, 1560u, 3280u, 5240u, 5360u}) {
                     Watch eye(from, left, at);
                     eye.change(to, at);
                     for (uint32_t now = at + 40; now <= at + 600; now += 40) eye.step(now);
@@ -103,6 +103,26 @@ void TestChanges()
                     }
                 }
             }
+        }
+    }
+}
+
+void TestSleepBreathing()
+{
+    Check(SleepLift(-kCutMs) == 0 && SleepLift(1200) == 0, "stay still until the eyelids close");
+    Check(SleepLift(3300) == 8 && SleepLift(5400) == 0, "one breath rises eight pixels and settles");
+    for (bool left : {true, false}) {
+        const auto asleep = Settled(Emotion::Sleepy, left, 0);
+        const auto base   = Center(asleep, left, 0);
+        for (uint32_t t = 1200; t <= 5400; t += 40) {
+            const auto at = Center(asleep, left, t);
+            Check(at.x == base.x && std::abs(base.y - at.y - SleepLift(t)) < .001f, "eyes follow the mouth lift");
+            Check(std::abs(at.y - Center(asleep, left, t + 40).y) < .25f, "gentle movement");
+            Check(at.y == Center(asleep, left, t + 4200).y, "steady breathing cycle");
+            const auto waking = Change(asleep, Emotion::Tired, left, t);
+            Check(Center(waking, left, t).y == at.y, "wake from the current breath without jumping");
+            Check(Center(waking, left, t + kCutMs).y == Center(Settled(Emotion::Tired, left, 0), left, 0).y,
+                  "the tired face returns to its normal height");
         }
     }
 }
@@ -187,4 +207,5 @@ int main()
     Check(Render(At(Emotion::Neutral, true, 0, 100, 3, -2)) != Render(At(Emotion::Neutral, true, 0)),
           "ordinary gaze moves the pupil");
     TestChanges();
+    TestSleepBreathing();
 }

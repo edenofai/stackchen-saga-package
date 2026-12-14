@@ -43,6 +43,8 @@ Timeline Change(const Timeline& line, Emotion emotion, bool left, uint32_t now);
 Frame Sample(const Timeline& line, bool left, uint32_t now, int weight = 100, float gazeX = 0, float gazeY = 0);
 // The eye's centre on the 320 x 240 screen.
 lipsync::Point Center(const Timeline& line, bool left, uint32_t now);
+// Upward movement of the sleeping face in LCD pixels. Time starts when the blink cut finishes.
+float SleepLift(int32_t elapsedMs);
 // Clear the previous footprint before drawing into the tile.
 lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride);
 

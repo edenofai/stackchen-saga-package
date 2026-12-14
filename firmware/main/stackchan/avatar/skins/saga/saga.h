@@ -88,6 +88,7 @@ private:
     lipsync::Box _box{};
     float _tilt         = 0;  // degrees clockwise, from setRotation
     int64_t _stepped_us = 0;
+    uint32_t _sleep_start_ms = 0;
     lipsync::Point _outline[lipsync::kMouthPoints];
 };
 

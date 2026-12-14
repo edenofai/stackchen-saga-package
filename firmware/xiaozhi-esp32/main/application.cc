@@ -807,27 +807,46 @@ void Application::HandleToggleChatEvent() {
     }
 }
 
-void Application::ContinueOpenAudioChannel(ListeningMode mode) {
+bool Application::OpenAudioChannelForWake() {
     // Check state again in case it was changed during scheduling
     if (GetDeviceState() != kDeviceStateConnecting) {
-        return;
+        return false;
     }
 
     // Switch to performance mode before connecting to reduce latency
     auto& board = Board::GetInstance();
     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
 
-    if (!protocol_->IsAudioChannelOpened()) {
-        if (!protocol_->OpenAudioChannel()) {
-            // Return to idle so the device is not stuck in the connecting
-            // state (not every failure path reports a network error)
-            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
-            SetDeviceState(kDeviceStateIdle);
-            return;
-        }
+    if (protocol_->IsAudioChannelOpened()) {
+        return true;
     }
 
-    SetListeningMode(mode);
+#if CONFIG_MULTINET_SPEECH_GATE
+    // Both voice and touch wake the face after power save has cleared its own UI.
+    auto* display = board.GetDisplay();
+    if (display) {
+        display->SetEmotion("tired");
+        display->SetChatMessage("system", "......");
+    }
+#endif
+    if (!protocol_->OpenAudioChannel()) {
+        // Returning to idle re-arms the wake word even when the transport reports no error.
+        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+        SetDeviceState(kDeviceStateIdle);
+        return false;
+    }
+#if CONFIG_MULTINET_SPEECH_GATE
+    if (display) {
+        display->SetChatMessage("system", "");
+    }
+#endif
+    return true;
+}
+
+void Application::ContinueOpenAudioChannel(ListeningMode mode) {
+    if (OpenAudioChannelForWake()) {
+        SetListeningMode(mode);
+    }
 }
 
 void Application::HandleStartListeningEvent() {
@@ -945,36 +964,8 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
 }
 
 void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
-    // Check state again in case it was changed during scheduling
-    if (GetDeviceState() != kDeviceStateConnecting) {
+    if (!OpenAudioChannelForWake()) {
         return;
-    }
-
-    // Switch to performance mode before connecting to reduce latency
-    auto& board = Board::GetInstance();
-    board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
-
-    if (!protocol_->IsAudioChannelOpened()) {
-#if CONFIG_MULTINET_SPEECH_GATE
-        // Give local feedback while the voice server is still connecting.
-        auto* display = board.GetDisplay();
-        if (display && !wake_word.empty()) {
-            display->SetChatMessage("system", "......");
-        }
-#endif
-        if (!protocol_->OpenAudioChannel()) {
-            // Return to idle so the device is not stuck in the connecting
-            // state (not every failure path reports a network error), and
-            // wake word detection is re-enabled by the idle state handler.
-            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
-            SetDeviceState(kDeviceStateIdle);
-            return;
-        }
-#if CONFIG_MULTINET_SPEECH_GATE
-        if (display && !wake_word.empty()) {
-            display->SetChatMessage("system", "");
-        }
-#endif
     }
 
     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
@@ -1023,8 +1014,10 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateConnecting:
             display->SetStatus(Lang::Strings::CONNECTING);
+#if !CONFIG_MULTINET_SPEECH_GATE
             display->SetEmotion("neutral");
             display->SetChatMessage("system", "");
+#endif
             break;
         case kDeviceStateListening:
             last_voice_us_ = esp_timer_get_time();

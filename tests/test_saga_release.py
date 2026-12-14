@@ -31,13 +31,30 @@ class SagaReleaseTest(unittest.TestCase):
     def test_wake_word_reaches_the_bridge_in_place_of_the_chime(self):
         app = (XIAOZHI / "application.cc").read_text()
         invoke = app.split("void Application::ContinueWakeWordInvoke(", 1)[1].split("\n}", 1)[0]
-        before, after = invoke.split("if (!protocol_->OpenAudioChannel())", 1)
-        self.assertIn('display->SetChatMessage("system", "......");', before)
+        self.assertIn("if (!OpenAudioChannelForWake())", invoke)
         self.assertNotIn('display->SetChatMessage("system", wake_word.c_str());', invoke)
-        self.assertIn('display->SetChatMessage("system", "");', after)
         compiled = invoke.split("#else", 1)[1].split("#endif", 1)[0]  # Saga builds without SEND_WAKE_WORD_DATA
         self.assertIn("protocol_->SendWakeWordDetected(wake_word);", compiled)
         self.assertNotIn("play_popup_on_listening_", compiled)
+
+    def test_waiting_face_and_wake_feedback(self):
+        display = (BOARD / "hal/board/stackchan_display.cc").read_text()
+        neutral = display.split('if (strcmp(emotion, "neutral") == 0)', 1)[1].split("} else", 1)[0]
+        self.assertIn("hal_bridge::is_xiaozhi_idle() ? Emotion::Sleepy : Emotion::Neutral", neutral)
+        self.assertNotIn("setSpeech", neutral)
+        self.assertNotIn("SetIdleModifiers(false)", neutral)
+        self.assertIn('avatar.setSpeech("Zzz…")', display.split("else if (sleepy)", 1)[1])
+        app = (XIAOZHI / "application.cc").read_text()
+        tap = app.split("void Application::ContinueOpenAudioChannel(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("OpenAudioChannelForWake()", tap)
+        opening = app.split("bool Application::OpenAudioChannelForWake()", 1)[1].split("\n}", 1)[0]
+        before, after = opening.split("if (!protocol_->OpenAudioChannel())", 1)
+        self.assertIn('display->SetEmotion("tired");', before)
+        self.assertIn('display->SetChatMessage("system", "......");', before)
+        self.assertIn('display->SetChatMessage("system", "");', after)
+        self.assertIn("SetDeviceState(kDeviceStateIdle)", after)
+        listening = app.split("case kDeviceStateListening:", 1)[1].split("break;", 1)[0]
+        self.assertIn('display->SetEmotion("neutral");', listening)
 
     def test_bridge_connect_retries_before_reporting_the_error(self):
         protocol = (XIAOZHI / "protocols/websocket_protocol.cc").read_text()

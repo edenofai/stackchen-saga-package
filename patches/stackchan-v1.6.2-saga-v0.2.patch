@@ -16,7 +16,7 @@ index 0000000000000000000000000000000000000000..60c6d2248eb1f52c09651d5ab83752d2
 +
 +A flash session is done only when the serial log shows `Activation done` from the new app. If it does not boot, reset the flash chip and then reset the robot with the watchdog.
 diff --git a/firmware/README.md b/firmware/README.md
-index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..2cda083704fae57e46265aed20733e4a3d865fc2 100644
+index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..eaaa6eec506c6bca02baf7b971a9b8493c823ced 100644
 --- a/firmware/README.md
 +++ b/firmware/README.md
 @@ -1,34 +1,43 @@
@@ -80,7 +80,7 @@ index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..2cda083704fae57e46265aed20733e4a
 +build/host-tests/saga_face_preview neutral:angry 100 > build/cut.pgm
  ```
 +
-+Choose `neutral`, `happy`, `angry`, `sad`, `thinking`, `tired`, or `sleepy` (asleep). The second argument is milliseconds since the emotion was set. `from:to` shows a change: the face rests on `from` and switches to `to` at 0 ms. The lids shut by 80 ms, the look swaps at 100 ms, and they are open again at 280 ms, when the new look’s own animation starts. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Tired’s slow blink (800 ms) play once on entry. From 5000 ms Tired’s lids sink and catch themselves every 7 s. Asleep lids sink shut over about 1 s, then breathe every 4.2 s. Neutral blinks from 5200 ms after uneven gaps of 3.3–7 s, some of them doubles; the pattern repeats every 83.72 s. Thinking glances up and back every 3.6 s. Happy, Angry and Sad hold their resting poses. On the robot, random idle glances also belong to Neutral.
++Choose `neutral`, `happy`, `angry`, `sad`, `thinking`, `tired`, or `sleepy` (asleep). The second argument is milliseconds since the emotion was set. `from:to` shows a change: the face rests on `from` and switches to `to` at 0 ms. The lids shut by 80 ms, the look swaps at 100 ms, and they are open again at 280 ms, when the new look’s own animation starts. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Tired’s slow blink (800 ms) play once on entry. From 5000 ms Tired’s lids sink and catch themselves every 7 s. When waiting for a wake word, the eyelids close over about 1 s. The face rises eight pixels and settles every 4.2 s. Only power saving adds the “Zzz…” bubble. Neutral blinks from 5200 ms after uneven gaps of 3.3–7 s, some of them doubles; the pattern repeats every 83.72 s. Thinking glances up and back every 3.6 s. Happy, Angry and Sad hold their resting poses. In standby, the configured idle movement level controls the interval between gentle head turns.
 +
 +[`docs/saga-face/`](../docs/saga-face/index.html) shows the same faces in a browser, animated, from a JavaScript copy of this code, and is where design proposals for the face are reviewed before they go on the robot.
 diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
@@ -332,7 +332,7 @@ index 4cd349735553c11a2404de45cfe7faaf3903a367..7dd84b26dcd4724813a0c583c28cc5a1
  
  bool StackChanCamera::StreamCaptures()
 diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
-index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683aff25f47 100644
+index b43b89394ba55cb527c3da0db63e277f58ae2aa1..fa671730cb6e9a04f27785c393a1b49ca51487cf 100644
 --- a/firmware/main/hal/board/stackchan_display.cc
 +++ b/firmware/main/hal/board/stackchan_display.cc
 @@ -4,6 +4,8 @@
@@ -420,7 +420,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683
  }
  
  void StackChanAvatarDisplay::SetEmotion(const char* emotion)
-@@ -328,10 +338,17 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -328,13 +338,21 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
  
      DisplayLockGuard lock(this);
  
@@ -438,8 +438,13 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683
 +
      // Map emotion string to stackchan::Emotion
      if (strcmp(emotion, "neutral") == 0) {
-         avatar.setEmotion(Emotion::Neutral);
-@@ -345,24 +362,19 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+-        avatar.setEmotion(Emotion::Neutral);
++        // Standby looks asleep while the wake word is armed. Only power save gets the bubble and home pose.
++        avatar.setEmotion(hal_bridge::is_xiaozhi_idle() ? Emotion::Sleepy : Emotion::Neutral);
+     } else if (strcmp(emotion, "happy") == 0) {
+         avatar.setEmotion(Emotion::Happy);
+     } else if (strcmp(emotion, "laughing") == 0) {
+@@ -345,24 +363,19 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
          avatar.setEmotion(Emotion::Sad);
      } else if (strcmp(emotion, "crying") == 0) {
          avatar.setEmotion(Emotion::Sad);
@@ -471,7 +476,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683
  
      } else if (strcmp(emotion, "doubtful") == 0) {
          avatar.setEmotion(Emotion::Doubt);
-@@ -370,12 +382,6 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -370,12 +383,6 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
          ESP_LOGW(TAG, "Unknown emotion: %s, using NEUTRAL", emotion);
          avatar.setEmotion(Emotion::Neutral);
      }
@@ -484,7 +489,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683
  }
  
  void StackChanAvatarDisplay::SetChatMessage(const char* role, const char* content)
-@@ -467,7 +473,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
+@@ -467,7 +474,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
  
  #include <hal/board/hal_bridge.h>
  static bool _is_xiaozhi_ready = false;
@@ -493,7 +498,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683
  bool hal_bridge::is_xiaozhi_ready()
  {
      return _is_xiaozhi_ready;
-@@ -492,80 +498,46 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
+@@ -492,80 +499,50 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
  
      DisplayLockGuard lock(this);
  
@@ -524,6 +529,10 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683
 +        is_sleeping_ = false;
 +    }
 +    const bool is_idle = strcmp(status, Lang::Strings::STANDBY) == 0;
++    if (speaking && avatar.getEmotion() == Emotion::Sleepy) {
++        // Notifications can go directly from standby to speaking without a listening state.
++        avatar.setEmotion(Emotion::Neutral);
++    }
  
 +    if (strcmp(status, Lang::Strings::LISTENING) == 0) {
          GetHAL().setRgbColor(0, 0, 50, 0);
@@ -557,10 +566,8 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683
          GetHAL().refreshRgb();
 -    } else {
 -        avatar.setSpeech(status);
-     }
-+    // Status labels stay off the speech bubble: errors reach it through Alert() with their own
-+    // message, and a bare "Connecting..." flashed there on every wake.
- 
+-    }
+-
 -    if (is_idle) {
 -        // Start idle motion
 -        ESP_LOGW(TAG, "Start idle motion");
@@ -589,8 +596,10 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683
 -        // }
 -
 -        _is_xiaozhi_idle = false;
--    }
--
+     }
++    // Status labels stay off the speech bubble: errors reach it through Alert() with their own
++    // message, and a bare "Connecting..." flashed there on every wake.
+ 
 -    // Clear sleep state
 -    if (is_sleeping_) {
 -        avatar.setSpeech("");
@@ -829,7 +838,7 @@ index 8f79b158f62266df9bd42e05cb0a4ef2f0f6da7c..4d8b9b9fabc221c166dfe0bbaaddab1a
      KeyElements_t _key_elements;
      ObjectPool<Decorator> _decorator_pool;
 diff --git a/firmware/main/stackchan/avatar/avatar/elements/emotion.h b/firmware/main/stackchan/avatar/avatar/elements/emotion.h
-index 5b1ad27c26196d04a91863927678e1600b382e1c..66513e852f1309dea94f072b3ba7794f44c7e587 100644
+index 5b1ad27c26196d04a91863927678e1600b382e1c..b7ee24a6889e66ee6d837e5eb53e37551b4514f7 100644
 --- a/firmware/main/stackchan/avatar/avatar/elements/emotion.h
 +++ b/firmware/main/stackchan/avatar/avatar/elements/emotion.h
 @@ -13,7 +13,8 @@ enum class Emotion {
@@ -837,7 +846,7 @@ index 5b1ad27c26196d04a91863927678e1600b382e1c..66513e852f1309dea94f072b3ba7794f
      Sad,
      Doubt,
 -    Sleepy,
-+    Sleepy,  // asleep: XiaoZhi's "sleepy" while the robot saves power
++    Sleepy,  // closed eyes in wake-word standby and power save
 +    Tired,   // awake, with heavy lids
  };
  
@@ -1009,10 +1018,10 @@ index 32c6c1f385c5336861649418266ecda010ed88ba..d750e5e00654ef87f9131d357fd2cd14
          default:
 diff --git a/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp b/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d36ad2ebde5151300aeafc0fac6eb150d4acdc21
+index 0000000000000000000000000000000000000000..fdc4ab0bcae0834aba9ee34a01768f0d36a2b66f
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,375 @@
 +/* SPDX-License-Identifier: MIT */
 +#include "eye_art.h"
 +#include <algorithm>
@@ -1221,6 +1230,14 @@ index 0000000000000000000000000000000000000000..d36ad2ebde5151300aeafc0fac6eb150
 +    float gazeX = 0, gazeY = 0;
 +};
 +
++// Start at rest once both lids are closed. Reduce the time before converting to float for long standby sessions.
++float Breath(int32_t elapsedMs)
++{
++    if (elapsedMs <= 1200) return 0;
++    const auto phase = (elapsedMs - 1200) % 4200;
++    return .5f * (1 - std::cos(2 * kPi * phase / 4200));
++}
++
 +// What a look does by itself, t ms after it settled. Before that (t < 0) it rests.
 +Motion Own(Emotion mood, bool left, int32_t t)
 +{
@@ -1255,8 +1272,7 @@ index 0000000000000000000000000000000000000000..d36ad2ebde5151300aeafc0fac6eb150
 +            m.gesture = t < 5000 ? Pulse(t - lag, 620, 850, 530) : .62f * Pulse((t - 5000) % 7000 - lag, 1400, 1650, 220);
 +            break;
 +        case Emotion::Sleepy:  // the lids sink shut, then swell and settle with each breath
-+            m.gesture = Ease((t - lag) / 900);
-+            if (t > 1200) m.gesture -= .16f * (1 - std::cos(2 * kPi * (t - 1200) / 4200)) / 2;
++            m.gesture = Ease((t - lag) / 900) - .16f * Breath(t);
 +            break;
 +        default:
 +            break;
@@ -1272,6 +1288,11 @@ index 0000000000000000000000000000000000000000..d36ad2ebde5151300aeafc0fac6eb150
 +}
 +
 +}  // namespace
++
++float SleepLift(int32_t elapsedMs)
++{
++    return 8.f * Breath(elapsedMs);
++}
 +
 +Timeline Settled(Emotion emotion, bool left, uint32_t start)
 +{
@@ -1311,8 +1332,10 @@ index 0000000000000000000000000000000000000000..d36ad2ebde5151300aeafc0fac6eb150
 +Point Center(const Timeline& line, bool left, uint32_t now)
 +{
 +    const Point to = Place(line.to, left);
-+    const float k  = Ease(static_cast<float>(Steps(now - line.cutStart)) / kCutMs);
-+    return {line.place.x + k * (to.x - line.place.x), line.place.y + k * (to.y - line.place.y)};
++    const auto since = Steps(now - line.cutStart);
++    const float k    = Ease(static_cast<float>(since) / kCutMs);
++    const float lift = line.to == Emotion::Sleepy ? SleepLift(since - kCutMs) : 0;
++    return {line.place.x + k * (to.x - line.place.x), line.place.y + k * (to.y - line.place.y) - lift};
 +}
 +
 +lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride)
@@ -1376,10 +1399,10 @@ index 0000000000000000000000000000000000000000..d36ad2ebde5151300aeafc0fac6eb150
 +}  // namespace stackchan::avatar::eye
 diff --git a/firmware/main/stackchan/avatar/skins/saga/eye_art.h b/firmware/main/stackchan/avatar/skins/saga/eye_art.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3997f55fb0849cbceef2d67de25bfdc31b3906e3
+index 0000000000000000000000000000000000000000..6b1746213dab7d455b699ed0cf22376c7d3d51cf
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/eye_art.h
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,51 @@
 +/* SPDX-License-Identifier: MIT */
 +#pragma once
 +
@@ -1425,16 +1448,18 @@ index 0000000000000000000000000000000000000000..3997f55fb0849cbceef2d67de25bfdc3
 +Frame Sample(const Timeline& line, bool left, uint32_t now, int weight = 100, float gazeX = 0, float gazeY = 0);
 +// The eye's centre on the 320 x 240 screen.
 +lipsync::Point Center(const Timeline& line, bool left, uint32_t now);
++// Upward movement of the sleeping face in LCD pixels. Time starts when the blink cut finishes.
++float SleepLift(int32_t elapsedMs);
 +// Clear the previous footprint before drawing into the tile.
 +lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride);
 +
 +}  // namespace stackchan::avatar::eye
 diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.cpp b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..01bfff0b89e5949473edd91304e68e838eebeb13
+index 0000000000000000000000000000000000000000..c8d47076084f5d42c35e5c585cb15e01bc203ff1
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,259 @@
 +/*
 + * SPDX-License-Identifier: MIT
 + */
@@ -1645,10 +1670,13 @@ index 0000000000000000000000000000000000000000..01bfff0b89e5949473edd91304e68e83
 +
 +void SagaMouth::setEmotion(const Emotion& emotion)
 +{
-+    if (getIgnoreEmotion()) {
++    if (getIgnoreEmotion() || _mood == static_cast<Mood>(emotion)) {
 +        return;
 +    }
 +    _mood = static_cast<Mood>(emotion);
++    if (_mood == Mood::Sleepy) {
++        _sleep_start_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000) + eye::kCutMs;
++    }
 +}
 +
 +void SagaMouth::setVisible(bool visible)
@@ -1669,6 +1697,10 @@ index 0000000000000000000000000000000000000000..01bfff0b89e5949473edd91304e68e83
 +    }
 +
 +    MouthPose goal = MouthGoal(viseme, _mood);
++    if (_mood == Mood::Sleepy) {
++        const auto elapsed = static_cast<int32_t>(static_cast<uint32_t>(now / 1000) - _sleep_start_ms);
++        goal.y -= eye::SleepLift(elapsed) / eye::kScale;
++    }
 +    goal.tilt += _tilt;
 +    const float rate = viseme == Viseme::Rest ? MouthMotion::kRest : MouthMotion::kSpeech;
 +    const MouthPose& pose = _motion.step(goal, rate, viseme == Viseme::Closed, seconds);
@@ -1689,10 +1721,10 @@ index 0000000000000000000000000000000000000000..01bfff0b89e5949473edd91304e68e83
 +}
 diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.h b/firmware/main/stackchan/avatar/skins/saga/saga.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..834bd98b88afaea259755f34892b4d1d2b03b298
+index 0000000000000000000000000000000000000000..c4ebc4dbf01e6d22b1fa76894bd8736ec5ecacf2
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/saga.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,95 @@
 +/*
 + * Saga's honey-amber face for AI.AGENT.
 + *
@@ -1783,6 +1815,7 @@ index 0000000000000000000000000000000000000000..834bd98b88afaea259755f34892b4d1d
 +    lipsync::Box _box{};
 +    float _tilt         = 0;  // degrees clockwise, from setRotation
 +    int64_t _stepped_us = 0;
++    uint32_t _sleep_start_ms = 0;
 +    lipsync::Point _outline[lipsync::kMouthPoints];
 +};
 +
@@ -2219,6 +2252,22 @@ index 0000000000000000000000000000000000000000..5b56a1ca0f834970d2dd069c8bcb57a4
 +}
 +
 +}  // namespace stackchan::lipsync
+diff --git a/firmware/main/stackchan/modifiers/head_pet.h b/firmware/main/stackchan/modifiers/head_pet.h
+index 7548767d948cae34069024778f043244f328966e..36764e488b6f49ec8b7305e5cb956891dc87ebb1 100644
+--- a/firmware/main/stackchan/modifiers/head_pet.h
++++ b/firmware/main/stackchan/modifiers/head_pet.h
+@@ -100,7 +100,10 @@ private:
+             return;
+         }
+ 
+-        stackchan.avatar().setEmotion(_prev_emotion);
++        // A wake-up during the reaction has already replaced the smile. Don't put the face back to sleep.
++        if (stackchan.avatar().getEmotion() == avatar::Emotion::Happy) {
++            stackchan.avatar().setEmotion(_prev_emotion);
++        }
+         stackchan.motion().moveWithSpeed(_prev_yaw, _prev_pitch, 200);
+ 
+         _in_happy_state = false;
 diff --git a/firmware/main/stackchan/modifiers/idle_expression.h b/firmware/main/stackchan/modifiers/idle_expression.h
 index 91395e8ed87371e29797b041980307b4dc693e64..2beadf6255ef7e9041ddd1d13280e6778d2aa0b5 100644
 --- a/firmware/main/stackchan/modifiers/idle_expression.h
@@ -2243,6 +2292,34 @@ index 91395e8ed87371e29797b041980307b4dc693e64..2beadf6255ef7e9041ddd1d13280e677
  
          // 计算下一次触发时间
          uint32_t delay = Random::getInstance().getInt(_interval_min, _interval_max);
+diff --git a/firmware/main/stackchan/modifiers/idle_motion.h b/firmware/main/stackchan/modifiers/idle_motion.h
+index e756fa63473955d8219c679a41a038a10b8b699e..b15bf762c8107d7130a510cb3f3b3e031e9d76f9 100644
+--- a/firmware/main/stackchan/modifiers/idle_motion.h
++++ b/firmware/main/stackchan/modifiers/idle_motion.h
+@@ -5,6 +5,7 @@
+  */
+ #pragma once
+ #include "../modifiable.h"
++#include "../motion/motion_math.h"
+ #include "../utils/random.h"
+ #include <smooth_ui_toolkit.hpp>
+ // #include <mooncake_log.h>
+@@ -71,6 +72,15 @@ private:
+             return;
+         }
+ 
++        if (stackchan.avatar().getEmotion() == avatar::Emotion::Sleepy) {
++            // Keep the configured interval and ease toward small turns around the resting pose.
++            auto& random    = Random::getInstance();
++            const auto at   = motion.getCurrentAngles();
++            const auto next = motion::standbyTurn({at.x, at.y}, {random.getInt(-100, 100), random.getInt(30, 60)});
++            motion.moveWithSpeed(next.yaw, next.pitch, 80);
++            return;
++        }
++
+         int action = Random::getInstance().getInt(0, 100);
+ 
+         if (action < 50) {
 diff --git a/firmware/main/stackchan/motion/motion.cpp b/firmware/main/stackchan/motion/motion.cpp
 index 21e54683bcf08b8f9b5754e3e4cc87c0589cf62d..7380bd84ae7fda88711938888f9cc89edec269da 100644
 --- a/firmware/main/stackchan/motion/motion.cpp
@@ -2295,6 +2372,36 @@ index 871d69f523d01720ed7ed46579f978d13d61a759..d2093b3363a67f78cb6bce895ede3691
      std::unique_ptr<Servo> _yaw_servo;
      std::unique_ptr<Servo> _pitch_servo;
      bool _is_modify_locked = false;
+diff --git a/firmware/main/stackchan/motion/motion_math.cpp b/firmware/main/stackchan/motion/motion_math.cpp
+index f384371358f38fc36b9938417101b1450a0996c2..7cb58241c72993c32d4099a21f0e610edf885fc7 100644
+--- a/firmware/main/stackchan/motion/motion_math.cpp
++++ b/firmware/main/stackchan/motion/motion_math.cpp
+@@ -34,6 +34,13 @@ int radiansToTenthsOfDegrees(float radians)
+ 
+ }  // namespace
+ 
++MotionAngles standbyTurn(MotionAngles current, MotionAngles target)
++{
++    // Ease back from even a far-off gaze by at most 10 degrees horizontally and 5 vertically per turn.
++    return {std::clamp(target.yaw, current.yaw - 100, current.yaw + 100),
++            std::clamp(target.pitch, current.pitch - 50, current.pitch + 50)};
++}
++
+ int mapNormalizedValueToAngle(float value, int minimum, int maximum)
+ {
+     return static_cast<int>(mapRange(clampNormalized(value), -1.0f, 1.0f, static_cast<float>(minimum), static_cast<float>(maximum)));
+diff --git a/firmware/main/stackchan/motion/motion_math.h b/firmware/main/stackchan/motion/motion_math.h
+index 9a0642e7b9bbc1d750451a998a757b746899cf23..e3b1cc40434b125ac230442711bc29e2dd9f39da 100644
+--- a/firmware/main/stackchan/motion/motion_math.h
++++ b/firmware/main/stackchan/motion/motion_math.h
+@@ -12,6 +12,7 @@ struct MotionAngles {
+     int pitch;
+ };
+ 
++MotionAngles standbyTurn(MotionAngles current, MotionAngles target);
+ int mapNormalizedValueToAngle(float value, int minimum, int maximum);
+ MotionAngles calculateNormalizedLookAngles(float x, float y, int yawMin, int yawMax, int pitchMin, int pitchMax);
+ MotionAngles calculatePointLookAngles(float x, float y, float z);
 diff --git a/firmware/main/stackchan/motion/servo.cpp b/firmware/main/stackchan/motion/servo.cpp
 index cfbefe0e99067133fb8a2e08913dc6be1816c638..64725057d76deec54eff6842461f3de572cf1168 100644
 --- a/firmware/main/stackchan/motion/servo.cpp
@@ -2565,7 +2672,7 @@ index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47
  
  }  // namespace stackchan::motion
 diff --git a/firmware/patches/xiaozhi-esp32.patch b/firmware/patches/xiaozhi-esp32.patch
-index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f35430e03 100644
+index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa5e213143 100644
 --- a/firmware/patches/xiaozhi-esp32.patch
 +++ b/firmware/patches/xiaozhi-esp32.patch
 @@ -1,5 +1,24 @@
@@ -2590,7 +2697,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +          "aec": true
  diff --git a/main/application.cc b/main/application.cc
 -index 31de205..50096d8 100644
-+index 31de2051456cbea1be06d338ebb5c04df7966fe3..64657b44f81b99255bbf62cce8e1eefccb7d7b55 100644
++index 31de2051456cbea1be06d338ebb5c04df7966fe3..2078ba8a2ea24b49c5de67ef879b31fb1a80489e 100644
  --- a/main/application.cc
  +++ b/main/application.cc
  @@ -1,4 +1,5 @@
@@ -2644,8 +2751,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +         auto display = board.GetDisplay();
 +-        display->SetStatus(Lang::Strings::CHECKING_NEW_VERSION);
 ++        display->SetStatus(Lang::Strings::CONNECTING);
-  
--         // No new version, mark the current version as valid
++ 
 +         auto check = ota_->CheckVersion();
 +         if (!check) {
 +-            retry_count++;
@@ -2675,7 +2781,8 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +         }
 +         retry_count = 0;
 +-        retry_delay = 10;  // Reset retry delay
-+ 
+  
+-         // No new version, mark the current version as valid
 +         if (ota_->HasNewVersion()) {
 +-            if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
 +-                return;  // This line will never be reached after reboot
@@ -2739,48 +2846,111 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
       protocol_->Start();
   }
   
-@@ -70,7 +202,7 @@ index 31de205..50096d8 100644
+@@ -70,27 +202,306 @@ index 31de205..50096d8 100644
   void Application::Alert(const char* status, const char* message, const char* emotion,
                           const std::string_view& sound) {
       ESP_LOGW(TAG, "Alert [%s] %s: %s", emotion, status, message);
 -@@ -833,6 +814,7 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
-+@@ -833,6 +821,7 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
-          if (!protocol_->OpenAudioChannel()) {
-              // Return to idle so the device is not stuck in the connecting
-              // state (not every failure path reports a network error)
-@@ -78,7 +210,18 @@ index 31de205..50096d8 100644
-              SetDeviceState(kDeviceStateIdle);
-              return;
-          }
+-         if (!protocol_->OpenAudioChannel()) {
+-             // Return to idle so the device is not stuck in the connecting
+-             // state (not every failure path reports a network error)
+-+            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+-             SetDeviceState(kDeviceStateIdle);
+-             return;
+-         }
 -@@ -970,6 +952,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
-+@@ -966,13 +955,26 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
-+     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+-             // Return to idle so the device is not stuck in the connecting
+-             // state (not every failure path reports a network error), and
+-             // wake word detection is re-enabled by the idle state handler.
+-+            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+-             SetDeviceState(kDeviceStateIdle);
+-             return;
+-         }
++@@ -819,26 +807,46 @@ void Application::HandleToggleChatEvent() {
++     }
++ }
 + 
-+     if (!protocol_->IsAudioChannelOpened()) {
-++#if CONFIG_MULTINET_SPEECH_GATE
-++        // Give local feedback while the voice server is still connecting.
-++        auto* display = board.GetDisplay();
-++        if (display && !wake_word.empty()) {
-++            display->SetChatMessage("system", "......");
-++        }
-++#endif
-+         if (!protocol_->OpenAudioChannel()) {
-              // Return to idle so the device is not stuck in the connecting
-              // state (not every failure path reports a network error), and
-              // wake word detection is re-enabled by the idle state handler.
-@@ -86,11 +229,217 @@ index 31de205..50096d8 100644
-              SetDeviceState(kDeviceStateIdle);
-              return;
-          }
-++#if CONFIG_MULTINET_SPEECH_GATE
-++        if (display && !wake_word.empty()) {
-++            display->SetChatMessage("system", "");
-++        }
-++#endif
++-void Application::ContinueOpenAudioChannel(ListeningMode mode) {
+++bool Application::OpenAudioChannelForWake() {
++     // Check state again in case it was changed during scheduling
++     if (GetDeviceState() != kDeviceStateConnecting) {
++-        return;
+++        return false;
 +     }
 + 
++     // Switch to performance mode before connecting to reduce latency
++     auto& board = Board::GetInstance();
++     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
++ 
++-    if (!protocol_->IsAudioChannelOpened()) {
++-        if (!protocol_->OpenAudioChannel()) {
++-            // Return to idle so the device is not stuck in the connecting
++-            // state (not every failure path reports a network error)
++-            SetDeviceState(kDeviceStateIdle);
++-            return;
++-        }
+++    if (protocol_->IsAudioChannelOpened()) {
+++        return true;
++     }
++ 
++-    SetListeningMode(mode);
+++#if CONFIG_MULTINET_SPEECH_GATE
+++    // Both voice and touch wake the face after power save has cleared its own UI.
+++    auto* display = board.GetDisplay();
+++    if (display) {
+++        display->SetEmotion("tired");
+++        display->SetChatMessage("system", "......");
+++    }
+++#endif
+++    if (!protocol_->OpenAudioChannel()) {
+++        // Returning to idle re-arms the wake word even when the transport reports no error.
+++        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+++        SetDeviceState(kDeviceStateIdle);
+++        return false;
+++    }
+++#if CONFIG_MULTINET_SPEECH_GATE
+++    if (display) {
+++        display->SetChatMessage("system", "");
+++    }
+++#endif
+++    return true;
+++}
+++
+++void Application::ContinueOpenAudioChannel(ListeningMode mode) {
+++    if (OpenAudioChannelForWake()) {
+++        SetListeningMode(mode);
+++    }
++ }
++ 
++ void Application::HandleStartListeningEvent() {
++@@ -956,25 +964,10 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
++ }
++ 
++ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
++-    // Check state again in case it was changed during scheduling
++-    if (GetDeviceState() != kDeviceStateConnecting) {
+++    if (!OpenAudioChannelForWake()) {
++         return;
++     }
++ 
++-    // Switch to performance mode before connecting to reduce latency
++-    auto& board = Board::GetInstance();
++-    board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
++-
++-    if (!protocol_->IsAudioChannelOpened()) {
++-        if (!protocol_->OpenAudioChannel()) {
++-            // Return to idle so the device is not stuck in the connecting
++-            // state (not every failure path reports a network error), and
++-            // wake word detection is re-enabled by the idle state handler.
++-            SetDeviceState(kDeviceStateIdle);
++-            return;
++-        }
++-    }
++-
 +     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
-+@@ -985,9 +987,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
++ #if CONFIG_SEND_WAKE_WORD_DATA
++     // Encode and send the wake word data to the server
++@@ -985,9 +978,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
 +     protocol_->SendWakeWordDetected(wake_word);
 +     SetListeningMode(GetDefaultListeningMode());
 + #else
@@ -2793,7 +2963,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +     SetListeningMode(GetDefaultListeningMode());
 + #endif
 + }
-+@@ -1014,7 +1016,7 @@ void Application::HandleStateChangedEvent() {
++@@ -1014,17 +1007,20 @@ void Application::HandleStateChangedEvent() {
 +                 display->SetStatus(Lang::Strings::STANDBY);
 +                 display->ClearChatMessages();  // Clear messages first
 +                 display->SetEmotion(
@@ -2802,15 +2972,20 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +             }
 +             audio_service_.EnableVoiceProcessing(false);
 +             audio_service_.EnableWakeWordDetection(true);
-+@@ -1025,6 +1027,7 @@ void Application::HandleStateChangedEvent() {
++             break;
++         case kDeviceStateConnecting:
++             display->SetStatus(Lang::Strings::CONNECTING);
+++#if !CONFIG_MULTINET_SPEECH_GATE
++             display->SetEmotion("neutral");
 +             display->SetChatMessage("system", "");
+++#endif
 +             break;
 +         case kDeviceStateListening:
 ++            last_voice_us_ = esp_timer_get_time();
 +             display->SetStatus(Lang::Strings::LISTENING);
 +             display->SetEmotion("neutral");
 + 
-+@@ -1055,6 +1058,7 @@ void Application::HandleStateChangedEvent() {
++@@ -1055,6 +1051,7 @@ void Application::HandleStateChangedEvent() {
 +             break;
 +         case kDeviceStateNotifying:
 +             display->SetStatus(Lang::Strings::SPEAKING);
@@ -2818,7 +2993,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +             audio_service_.EnableVoiceProcessing(false);
 +             audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
 +             break;
-+@@ -1098,6 +1102,99 @@ void Application::ConfigureWakeWordForListening() {
++@@ -1098,6 +1095,99 @@ void Application::ConfigureWakeWordForListening() {
 + #endif
 + }
 + 
@@ -2918,7 +3093,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 + void Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles) {
 +     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy()) {
 +         ESP_LOGW(TAG, "Ignoring notify message while device is busy");
-+@@ -1145,6 +1242,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
++@@ -1145,6 +1235,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
 + }
 + 
 + void Application::StopNotification() {
@@ -2931,7 +3106,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +     auto& board = Board::GetInstance();
  diff --git a/main/application.h b/main/application.h
 -index f2b9a00..68f01d1 100644
-+index f2b9a00296fb49a588cfc2eaa5b75b80233f740e..9d88dee09c02f438311a9b76ff8340f7f07e4e79 100644
++index f2b9a00296fb49a588cfc2eaa5b75b80233f740e..33659dd0172cc0eef0d230eda0ef4db68ea6913f 100644
  --- a/main/application.h
  +++ b/main/application.h
 -@@ -180,7 +180,6 @@ private:
@@ -2973,7 +3148,15 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +     std::unique_ptr<Ota> ota_;
 + 
 +     std::function<void(const std::string&)> mcp_broadcast_callback_;
-+@@ -171,6 +181,10 @@ private:
++@@ -164,6 +174,7 @@ private:
++     void HandleNetworkDisconnectedEvent();
++     void HandleActivationDoneEvent();
++     void HandleWakeWordDetectedEvent();
+++    bool OpenAudioChannelForWake();
++     void ContinueOpenAudioChannel(ListeningMode mode);
++     void BeginWakeWordInvoke(const std::string& wake_word);
++     void ContinueWakeWordInvoke(const std::string& wake_word);
++@@ -171,6 +182,10 @@ private:
 +     void ConfigureWakeWordForListening();
 +     void StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles);
 +     void StopNotification();
@@ -2984,11 +3167,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 +     void HandleNotificationFinished(uint32_t playback_id, bool success);
 + 
 +     // Activation task (runs in background)
-+@@ -180,7 +194,6 @@ private:
++@@ -180,7 +195,6 @@ private:
       void CheckAssetsVersion();
       void CheckNewVersion();
       void InitializeProtocol();
-@@ -98,8 +447,462 @@ index f2b9a00..68f01d1 100644
+@@ -98,8 +509,462 @@ index f2b9a00..68f01d1 100644
       void SetListeningMode(ListeningMode mode);
       ListeningMode GetDefaultListeningMode() const;
       
@@ -3452,7 +3635,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  --- a/main/boards/common/esp_video.cc
  +++ b/main/boards/common/esp_video.cc
  @@ -1,6 +1,7 @@
-@@ -110,39 +913,41 @@ index 2f31a49..4cf6f63 100644
+@@ -110,39 +975,41 @@ index 2f31a49..4cf6f63 100644
   #include <errno.h>
   #include <fcntl.h>
   #include <sys/ioctl.h>
@@ -3504,7 +3687,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
           return false;
       }
   
-@@ -151,7 +956,7 @@ index 2f31a49..4cf6f63 100644
+@@ -151,7 +1018,7 @@ index 2f31a49..4cf6f63 100644
           struct v4l2_buffer buf = {};
           buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
           buf.memory = V4L2_MEMORY_MMAP;
@@ -3513,7 +3696,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
               ESP_LOGE(TAG, "VIDIOC_DQBUF failed");
               return false;
           }
-@@ -160,7 +965,7 @@ index 2f31a49..4cf6f63 100644
+@@ -160,7 +1027,7 @@ index 2f31a49..4cf6f63 100644
               // 保存帧副本到PSRAM
               if (frame_.data) {
                   heap_caps_free(frame_.data);
@@ -3522,7 +3705,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
           }
       }
   
-@@ -170,9 +975,31 @@ index 2f31a49..4cf6f63 100644
+@@ -170,9 +1037,31 @@ index 2f31a49..4cf6f63 100644
       // 显示预览图片
       auto display = Board::GetInstance().GetDisplay();
       if (display != nullptr) {
@@ -3557,7 +3740,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
   std::expected<std::string, std::string> EspVideo::Explain(const std::string& question) {
  +    std::lock_guard<std::recursive_mutex> lock(capture_mutex_);
  +    if (!frame_.data || frame_.len == 0)
-@@ -180,10 +1007,14 @@ index 2f31a49..4cf6f63 100644
+@@ -180,10 +1069,14 @@ index 2f31a49..4cf6f63 100644
       if (explain_url_.empty()) {
           return std::unexpected("Image explain URL or token is not set");
       }
@@ -3575,7 +3758,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  -    // We spawn a thread to encode the image to JPEG using optimized encoder (cost about 500ms and
  -    // 8KB SRAM)
  -    encoder_thread_ = std::thread([this, jpeg_queue]() {
-@@ -201,6 +1032,34 @@ index 2f31a49..4cf6f63 100644
+@@ -201,6 +1094,34 @@ index 2f31a49..4cf6f63 100644
  -                    if (chunk.data == nullptr) {
  -                        ESP_LOGE(TAG, "Failed to allocate %zu bytes for JPEG chunk", len);
  -                        chunk.len = 0;
@@ -3610,7 +3793,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  +    auto log_memory = [](const char* stage) {
  +        constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
  +        ESP_LOGI(
-@@ -211,108 +1070,47 @@ index 2f31a49..4cf6f63 100644
+@@ -211,108 +1132,47 @@ index 2f31a49..4cf6f63 100644
  +            static_cast<unsigned>(heap_caps_get_minimum_free_size(internal)),
  +            static_cast<unsigned>(heap_caps_get_largest_free_block(internal)),
  +            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
@@ -3739,7 +3922,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
           return std::unexpected("Failed to connect to explain URL");
       }
  +    log_memory("http_connected");
-@@ -325,16 +1123,66 @@ index 2f31a49..4cf6f63 100644
+@@ -325,16 +1185,66 @@ index 2f31a49..4cf6f63 100644
               return true;
           }
           return false;
@@ -3811,7 +3994,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
           return std::unexpected("Failed to upload photo");
       }
   
-@@ -354,7 +1202,7 @@ index 2f31a49..4cf6f63 100644
+@@ -354,7 +1264,7 @@ index 2f31a49..4cf6f63 100644
  +            if (result.empty())
  +                return std::unexpected("Empty image service response");
  +            ESP_LOGI(TAG, "Image explanation complete: jpeg_bytes=%u, response_bytes=%u",
@@ -3820,7 +4003,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  +            return result;
  +        }
  +        result.append(buffer, *count);
-@@ -371,27 +1219,37 @@ index 2f31a49..4cf6f63 100644
+@@ -371,27 +1281,37 @@ index 2f31a49..4cf6f63 100644
  +    return std::unexpected("Image service response timed out");
   }
  diff --git a/main/boards/common/esp_video.h b/main/boards/common/esp_video.h
@@ -3843,11 +4026,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
 + #include <freertos/FreeRTOS.h>
 +-#include <freertos/queue.h>
 ++#include <freertos/task.h>
-  
++ 
 + #include "camera.h"
 + #include "esp_video_init.h"
 + #include "jpg/image_to_jpeg.h"
-+ 
+  
 +-struct JpegChunk {
 +-    uint8_t* data;
 +-    size_t len;
@@ -3864,7 +4047,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
           uint16_t height = 0;
           v4l2_pix_fmt_t format = 0;
       } frame_;
-@@ -402,8 +1260,16 @@ index f36d26a..0f3f383 100644
+@@ -402,8 +1322,16 @@ index f36d26a..0f3f383 100644
       v4l2_pix_fmt_t sensor_format_ = 0;
   #ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
       uint16_t sensor_width_ = 0;
@@ -3882,7 +4065,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  --- a/main/boards/common/i2c_device.cc
  +++ b/main/boards/common/i2c_device.cc
  @@ -52,3 +52,7 @@ esp_err_t I2cDevice::ResetBus(const char* reason) {
-@@ -415,7 +1281,7 @@ index 9d1ff25..a94807f 100644
+@@ -415,7 +1343,7 @@ index 9d1ff25..a94807f 100644
  +    return i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, length, 100);
  +}
  diff --git a/main/boards/common/i2c_device.h b/main/boards/common/i2c_device.h
@@ -3891,7 +4074,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  --- a/main/boards/common/i2c_device.h
  +++ b/main/boards/common/i2c_device.h
  @@ -15,6 +15,7 @@ protected:
-@@ -426,8 +1292,23 @@ index f20185a..2c339f8 100644
+@@ -426,8 +1354,23 @@ index f20185a..2c339f8 100644
       void ReadRegs(uint8_t reg, uint8_t* buffer, size_t length);
       esp_err_t ResetBus(const char* reason);
   };
@@ -3916,7 +4099,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  --- a/main/boards/common/wifi_board.h
  +++ b/main/boards/common/wifi_board.h
  @@ -29,7 +29,7 @@ protected:
-@@ -440,7 +1321,7 @@ index 7ee973c..8de99db 100644
+@@ -440,7 +1383,7 @@ index 7ee973c..8de99db 100644
       /**
        * WiFi connection timeout callback
  diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.cc b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
@@ -3925,7 +4108,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  --- a/main/boards/m5stack/core-s3/cores3_audio_codec.cc
  +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
  @@ -1,20 +1,24 @@
-@@ -523,7 +1404,7 @@ index 84c4af6..97339c3 100644
+@@ -523,7 +1466,7 @@ index 84c4af6..97339c3 100644
  +    return written;
   }
  diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.h b/main/boards/m5stack/core-s3/cores3_audio_codec.h
@@ -3934,7 +4117,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  --- a/main/boards/m5stack/core-s3/cores3_audio_codec.h
  +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.h
  @@ -25,8 +25,9 @@ private:
-@@ -538,8 +1419,128 @@ index 4b034b4..1028e73 100644
+@@ -538,8 +1481,128 @@ index 4b034b4..1028e73 100644
       virtual ~CoreS3AudioCodec();
   
       virtual void SetOutputVolume(int volume) override;
@@ -4064,7 +4247,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  --- a/main/ota.cc
  +++ b/main/ota.cc
  @@ -132,19 +132,12 @@ NetworkResult<> Ota::CheckVersion() {
-@@ -566,7 +1567,7 @@ index 124d333..5d0c002 100644
+@@ -566,7 +1629,7 @@ index 124d333..5d0c002 100644
           if (cJSON_IsString(challenge)) {
               activation_challenge_ = challenge->valuestring;
  diff --git a/main/ota.h b/main/ota.h
@@ -4073,7 +4256,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..a9474831ca4cc3c9e5489cf4fede941f
  --- a/main/ota.h
  +++ b/main/ota.h
  @@ -21,7 +21,7 @@ public:
-@@ -598,3 +1599,207 @@ index eda3fd7..ce17ee5 100644
+@@ -598,3 +1661,207 @@ index eda3fd7..ce17ee5 100644
       bool has_serial_number_ = false;
       bool has_activation_challenge_ = false;
       std::string current_version_;
@@ -5004,12 +5187,40 @@ index 0000000000000000000000000000000000000000..f7765e05f4ae1b4f5a831e3c3a4116e5
 +    testStroke();
 +    return 0;
 +}
+diff --git a/firmware/tests/motion_math_test.cpp b/firmware/tests/motion_math_test.cpp
+index 0aa12107de1579071a880db2189af2bf04a472e9..8048f3b0b8826b8adf17ac3e193de8d4228c771e 100644
+--- a/firmware/tests/motion_math_test.cpp
++++ b/firmware/tests/motion_math_test.cpp
+@@ -38,6 +38,15 @@ void testNormalizedMapping()
+     expectEqual(mapNormalizedValueToAngle(-2.0f, 30, 870), 30, "normalized clamp low");
+ }
+ 
++void testStandbyTurns()
++{
++    using stackchan::motion::standbyTurn;
++    expectAngles(standbyTurn({0, 30}, {-70, 50}), {-70, 50}, "nearby resting pose");
++    expectAngles(standbyTurn({1280, 870}, {-100, 30}), {1180, 820}, "limited first turn after looking up");
++    expectAngles(standbyTurn({-1280, 30}, {100, 60}), {-1180, 60}, "limited turn from the opposite side");
++    expectAngles(standbyTurn({100, 40}, {-100, 45}), {0, 45}, "no abrupt side-to-side swing");
++}
++
+ void testNormalizedLookAngles()
+ {
+     expectAngles(
+@@ -62,6 +71,7 @@ void testPointLookAngles()
+ 
+ int main()
+ {
++    testStandbyTurns();
+     testNormalizedMapping();
+     testNormalizedLookAngles();
+     testPointLookAngles();
 diff --git a/firmware/tests/saga_eye_test.cpp b/firmware/tests/saga_eye_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..02e880c5b7b2bea0629029daa17f4ffbcec0bcc2
+index 0000000000000000000000000000000000000000..4e7b9104f9a47d3cb624e1bba8038bda86384c11
 --- /dev/null
 +++ b/firmware/tests/saga_eye_test.cpp
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,211 @@
 +/* SPDX-License-Identifier: MIT */
 +#include <stackchan/avatar/skins/saga/eye_art.h>
 +#include <algorithm>
@@ -5090,7 +5301,7 @@ index 0000000000000000000000000000000000000000..02e880c5b7b2bea0629029daa17f4ffb
 +            if (from == to) continue;
 +            for (bool left : {false, true}) {
 +                // The from-look mid-blink or mid-glance must close from where its lids are.
-+                for (uint32_t at : {3000u, 1440u, 1560u, 5240u, 5360u}) {
++                for (uint32_t at : {3000u, 1440u, 1560u, 3280u, 5240u, 5360u}) {
 +                    Watch eye(from, left, at);
 +                    eye.change(to, at);
 +                    for (uint32_t now = at + 40; now <= at + 600; now += 40) eye.step(now);
@@ -5115,6 +5326,26 @@ index 0000000000000000000000000000000000000000..02e880c5b7b2bea0629029daa17f4ffb
 +                    }
 +                }
 +            }
++        }
++    }
++}
++
++void TestSleepBreathing()
++{
++    Check(SleepLift(-kCutMs) == 0 && SleepLift(1200) == 0, "stay still until the eyelids close");
++    Check(SleepLift(3300) == 8 && SleepLift(5400) == 0, "one breath rises eight pixels and settles");
++    for (bool left : {true, false}) {
++        const auto asleep = Settled(Emotion::Sleepy, left, 0);
++        const auto base   = Center(asleep, left, 0);
++        for (uint32_t t = 1200; t <= 5400; t += 40) {
++            const auto at = Center(asleep, left, t);
++            Check(at.x == base.x && std::abs(base.y - at.y - SleepLift(t)) < .001f, "eyes follow the mouth lift");
++            Check(std::abs(at.y - Center(asleep, left, t + 40).y) < .25f, "gentle movement");
++            Check(at.y == Center(asleep, left, t + 4200).y, "steady breathing cycle");
++            const auto waking = Change(asleep, Emotion::Tired, left, t);
++            Check(Center(waking, left, t).y == at.y, "wake from the current breath without jumping");
++            Check(Center(waking, left, t + kCutMs).y == Center(Settled(Emotion::Tired, left, 0), left, 0).y,
++                  "the tired face returns to its normal height");
 +        }
 +    }
 +}
@@ -5199,13 +5430,14 @@ index 0000000000000000000000000000000000000000..02e880c5b7b2bea0629029daa17f4ffb
 +    Check(Render(At(Emotion::Neutral, true, 0, 100, 3, -2)) != Render(At(Emotion::Neutral, true, 0)),
 +          "ordinary gaze moves the pupil");
 +    TestChanges();
++    TestSleepBreathing();
 +}
 diff --git a/firmware/tests/saga_face_preview.cpp b/firmware/tests/saga_face_preview.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f61bf0a688ec7381876e9ea6e0d4452a87f0c131
+index 0000000000000000000000000000000000000000..cb9d38061f7d7084ec30fc9845d3ae4e300ba9c2
 --- /dev/null
 +++ b/firmware/tests/saga_face_preview.cpp
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,73 @@
 +/* Render a 320 x 240 frame of the Saga face with the firmware rasterizer.
 + * Usage: saga_face_preview [FROM:]TO elapsed_ms > frame.pgm
 + * TO alone has rested since 0 ms. FROM:TO rested on FROM, then changed to TO at 3000 ms; elapsed_ms counts from
@@ -5264,10 +5496,15 @@ index 0000000000000000000000000000000000000000..f61bf0a688ec7381876e9ea6e0d4452a
 +        for (int row = 0; row < eye::kTile; ++row)
 +            std::copy_n(tile.data() + row * eye::kTile, eye::kTile, screen.data() + (y + row) * 320 + x);
 +    }
-+    MouthMotion mouth(MouthGoal(Viseme::Rest, static_cast<Mood>(from)));
++    const auto goal = [](Emotion mood, int32_t ms) {
++        auto pose = MouthGoal(Viseme::Rest, static_cast<Mood>(mood));
++        if (mood == Emotion::Sleepy) pose.y -= eye::SleepLift(ms) / eye::kScale;
++        return pose;
++    };
++    MouthMotion mouth(goal(from, change ? kChangeAt : elapsed));
 +    for (uint32_t ms = 0; change && ms < elapsed; ms += 40)
-+        mouth.step(MouthGoal(Viseme::Rest, static_cast<Mood>(to)), MouthMotion::kRest, false, .04f);
-+    const MouthPose pose = change ? mouth.pose() : MouthGoal(Viseme::Rest, static_cast<Mood>(to));
++        mouth.step(goal(to, static_cast<int32_t>(ms) - eye::kCutMs), MouthMotion::kRest, false, .04f);
++    const MouthPose pose = mouth.pose();
 +    Point points[kMouthPoints];
 +    MouthOutline(pose, {160, 120 + 26 * eye::kScale}, points, eye::kScale);
 +    Fill(points, kMouthPoints, screen.data(), 320, 240);

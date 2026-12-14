@@ -100,7 +100,10 @@ private:
             return;
         }
 
-        stackchan.avatar().setEmotion(_prev_emotion);
+        // A wake-up during the reaction has already replaced the smile. Don't put the face back to sleep.
+        if (stackchan.avatar().getEmotion() == avatar::Emotion::Happy) {
+            stackchan.avatar().setEmotion(_prev_emotion);
+        }
         stackchan.motion().moveWithSpeed(_prev_yaw, _prev_pitch, 200);
 
         _in_happy_state = false;

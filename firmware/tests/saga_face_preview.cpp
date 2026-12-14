@@ -56,10 +56,15 @@ int main(int argc, char** argv)
         for (int row = 0; row < eye::kTile; ++row)
             std::copy_n(tile.data() + row * eye::kTile, eye::kTile, screen.data() + (y + row) * 320 + x);
     }
-    MouthMotion mouth(MouthGoal(Viseme::Rest, static_cast<Mood>(from)));
+    const auto goal = [](Emotion mood, int32_t ms) {
+        auto pose = MouthGoal(Viseme::Rest, static_cast<Mood>(mood));
+        if (mood == Emotion::Sleepy) pose.y -= eye::SleepLift(ms) / eye::kScale;
+        return pose;
+    };
+    MouthMotion mouth(goal(from, change ? kChangeAt : elapsed));
     for (uint32_t ms = 0; change && ms < elapsed; ms += 40)
-        mouth.step(MouthGoal(Viseme::Rest, static_cast<Mood>(to)), MouthMotion::kRest, false, .04f);
-    const MouthPose pose = change ? mouth.pose() : MouthGoal(Viseme::Rest, static_cast<Mood>(to));
+        mouth.step(goal(to, static_cast<int32_t>(ms) - eye::kCutMs), MouthMotion::kRest, false, .04f);
+    const MouthPose pose = mouth.pose();
     Point points[kMouthPoints];
     MouthOutline(pose, {160, 120 + 26 * eye::kScale}, points, eye::kScale);
     Fill(points, kMouthPoints, screen.data(), 320, 240);

@@ -149,7 +149,7 @@ To prepare a test image from a saved StackChan assets partition, run `python3 to
 
 For hardware testing, install the verified test app first. The `assets` command in [robot_ota.py](tools/robot_ota.py) checks for the speech gate before accepting MultiNet assets. Keep the original backup for rollback. Restore the original assets before reverting the app.
 
-In AI.AGENT, wait for `Activation done` and `MultiNet speech gate enabled` in the USB log. From idle, say “Hi Adam” and pause. Look for `Wake word detected: Hi Adam` in the log and six dots (`......`) on screen while the robot connects. A spoken greeting depends on the bridge.
+In AI.AGENT, wait for `Activation done` and `MultiNet speech gate enabled` in the USB log. In standby, StackChan listens with closed eyes and a slow breathing motion. Idle head turns stay gentle. Only power saving adds “Zzz…”. Say “Hi Adam” and pause. Look for `Wake word detected: Hi Adam` in the log. Both a voice wake and a tap show the Tired face with six dots (`......`) while connecting, then open the eyes for listening. A spoken greeting depends on the bridge.
 
 ## For contributors
 

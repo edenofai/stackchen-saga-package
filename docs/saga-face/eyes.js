@@ -48,6 +48,8 @@
   const steps = (ms) => (ms < 0 ? -1 : Math.trunc(ms / STEP) * STEP);
   const byte = (u) => Math.trunc(u * 255 + 0.5);
   const drowsy = (mood) => mood === ASLEEP || mood === TIRED;
+  const breath = (t) => t <= 1200 ? 0 : (1 - Math.cos((2 * Math.PI * ((t - 1200) % 4200)) / 4200)) / 2;
+  Saga.sleepLift = (mood, t) => mood === ASLEEP ? 8 * breath(t) : 0;
 
   const lookFor = (art, mood, left) => (mood === THINKING && !left ? art.curious : art.looks[mood]);
 
@@ -81,8 +83,7 @@
     }
     if (mood === TIRED) m.gesture = t < 5000 ? pulse(t - lag, 620, 850, 530) : 0.62 * pulse(((t - 5000) % 7000) - lag, 1400, 1650, 220);
     if (mood === ASLEEP) {
-      m.gesture = ease((t - lag) / 900);
-      if (t > 1200) m.gesture -= (0.16 * (1 - Math.cos((2 * 3.14159265 * (t - 1200)) / 4200))) / 2;
+      m.gesture = ease((t - lag) / 900) - 0.16 * breath(t);
     }
     return m;
   }
@@ -110,8 +111,8 @@
   };
 
   Saga.center = function (art, line, left, now) {
-    const to = place(art, line.to, left), k = ease(steps(now - line.cutStart) / Saga.CUT);
-    return { x: line.place.x + k * (to.x - line.place.x), y: line.place.y + k * (to.y - line.place.y) };
+    const to = place(art, line.to, left), since = steps(now - line.cutStart), k = ease(since / Saga.CUT);
+    return { x: line.place.x + k * (to.x - line.place.x), y: line.place.y + k * (to.y - line.place.y) - Saga.sleepLift(line.to, since - Saga.CUT) };
   };
 
   Saga.change = function (art, line, mood, left, now) {

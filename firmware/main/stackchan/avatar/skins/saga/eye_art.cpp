@@ -206,6 +206,14 @@ struct Motion {
     float gazeX = 0, gazeY = 0;
 };
 
+// Start at rest once both lids are closed. Reduce the time before converting to float for long standby sessions.
+float Breath(int32_t elapsedMs)
+{
+    if (elapsedMs <= 1200) return 0;
+    const auto phase = (elapsedMs - 1200) % 4200;
+    return .5f * (1 - std::cos(2 * kPi * phase / 4200));
+}
+
 // What a look does by itself, t ms after it settled. Before that (t < 0) it rests.
 Motion Own(Emotion mood, bool left, int32_t t)
 {
@@ -240,8 +248,7 @@ Motion Own(Emotion mood, bool left, int32_t t)
             m.gesture = t < 5000 ? Pulse(t - lag, 620, 850, 530) : .62f * Pulse((t - 5000) % 7000 - lag, 1400, 1650, 220);
             break;
         case Emotion::Sleepy:  // the lids sink shut, then swell and settle with each breath
-            m.gesture = Ease((t - lag) / 900);
-            if (t > 1200) m.gesture -= .16f * (1 - std::cos(2 * kPi * (t - 1200) / 4200)) / 2;
+            m.gesture = Ease((t - lag) / 900) - .16f * Breath(t);
             break;
         default:
             break;
@@ -257,6 +264,11 @@ Point Place(Emotion mood, bool left)
 }
 
 }  // namespace
+
+float SleepLift(int32_t elapsedMs)
+{
+    return 8.f * Breath(elapsedMs);
+}
 
 Timeline Settled(Emotion emotion, bool left, uint32_t start)
 {
@@ -296,8 +308,10 @@ Frame Sample(const Timeline& line, bool left, uint32_t now, int weight, float ga
 Point Center(const Timeline& line, bool left, uint32_t now)
 {
     const Point to = Place(line.to, left);
-    const float k  = Ease(static_cast<float>(Steps(now - line.cutStart)) / kCutMs);
-    return {line.place.x + k * (to.x - line.place.x), line.place.y + k * (to.y - line.place.y)};
+    const auto since = Steps(now - line.cutStart);
+    const float k    = Ease(static_cast<float>(since) / kCutMs);
+    const float lift = line.to == Emotion::Sleepy ? SleepLift(since - kCutMs) : 0;
+    return {line.place.x + k * (to.x - line.place.x), line.place.y + k * (to.y - line.place.y) - lift};
 }
 
 lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride)

@@ -40,7 +40,7 @@
 
     describe() {
       const name = MOODS.find(([, m]) => m === this.face.mood)[0];
-      const extra = this.face.mood === 5 ? " · the robot also shows a “Zzz…” bubble and turns its head home" : "";
+      const extra = this.face.mood === 5 ? " · quiet standby, with “Zzz…” only in power save" : "";
       const art = this.toggle.checked ? `with ${Saga.approved().length} approved proposal(s)` : "as on the robot";
       this.status.textContent = `${name}${extra} · ${art}`;
     }

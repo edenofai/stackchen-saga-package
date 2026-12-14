@@ -13,7 +13,7 @@ enum class Emotion {
     Angry,
     Sad,
     Doubt,
-    Sleepy,  // asleep: XiaoZhi's "sleepy" while the robot saves power
+    Sleepy,  // closed eyes in wake-word standby and power save
     Tired,   // awake, with heavy lids
 };
 

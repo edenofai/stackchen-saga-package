@@ -25,7 +25,11 @@
     // The closed mouth eases toward its mood on the robot's spring, 40 ms at a time.
     stepMouth(now) {
       const goal = Saga.mouthGoal(this.art.mouthLooks, this.mood);
-      for (; this.stepped + STEP <= now; this.stepped += STEP) this.mouth.step(goal, Saga.MouthMotion.kRest, STEP / 1000);
+      const y = goal.y, start = this.lines[0].cutStart + Saga.CUT;
+      for (; this.stepped + STEP <= now; this.stepped += STEP) {
+        goal.y = y - Saga.sleepLift(this.mood, this.stepped - start) / this.art.scale;
+        this.mouth.step(goal, Saga.MouthMotion.kRest, STEP / 1000);
+      }
     }
 
     // Coverage, 0..255, for every pixel of the screen. Shaking the robot hides its eyes.

@@ -38,6 +38,15 @@ void testNormalizedMapping()
     expectEqual(mapNormalizedValueToAngle(-2.0f, 30, 870), 30, "normalized clamp low");
 }
 
+void testStandbyTurns()
+{
+    using stackchan::motion::standbyTurn;
+    expectAngles(standbyTurn({0, 30}, {-70, 50}), {-70, 50}, "nearby resting pose");
+    expectAngles(standbyTurn({1280, 870}, {-100, 30}), {1180, 820}, "limited first turn after looking up");
+    expectAngles(standbyTurn({-1280, 30}, {100, 60}), {-1180, 60}, "limited turn from the opposite side");
+    expectAngles(standbyTurn({100, 40}, {-100, 45}), {0, 45}, "no abrupt side-to-side swing");
+}
+
 void testNormalizedLookAngles()
 {
     expectAngles(
@@ -62,6 +71,7 @@ void testPointLookAngles()
 
 int main()
 {
+    testStandbyTurns();
     testNormalizedMapping();
     testNormalizedLookAngles();
     testPointLookAngles();

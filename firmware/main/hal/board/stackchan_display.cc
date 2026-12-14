@@ -351,7 +351,8 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
 
     // Map emotion string to stackchan::Emotion
     if (strcmp(emotion, "neutral") == 0) {
-        avatar.setEmotion(Emotion::Neutral);
+        // Standby looks asleep while the wake word is armed. Only power save gets the bubble and home pose.
+        avatar.setEmotion(hal_bridge::is_xiaozhi_idle() ? Emotion::Sleepy : Emotion::Neutral);
     } else if (strcmp(emotion, "happy") == 0) {
         avatar.setEmotion(Emotion::Happy);
     } else if (strcmp(emotion, "laughing") == 0) {
@@ -516,6 +517,10 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
         is_sleeping_ = false;
     }
     const bool is_idle = strcmp(status, Lang::Strings::STANDBY) == 0;
+    if (speaking && avatar.getEmotion() == Emotion::Sleepy) {
+        // Notifications can go directly from standby to speaking without a listening state.
+        avatar.setEmotion(Emotion::Neutral);
+    }
 
     if (strcmp(status, Lang::Strings::LISTENING) == 0) {
         GetHAL().setRgbColor(0, 0, 50, 0);

@@ -5,6 +5,7 @@
  */
 #pragma once
 #include "../modifiable.h"
+#include "../motion/motion_math.h"
 #include "../utils/random.h"
 #include <smooth_ui_toolkit.hpp>
 // #include <mooncake_log.h>
@@ -68,6 +69,15 @@ private:
     {
         auto& motion = stackchan.motion();
         if (motion.isModifyLocked()) {
+            return;
+        }
+
+        if (stackchan.avatar().getEmotion() == avatar::Emotion::Sleepy) {
+            // Keep the configured interval and ease toward small turns around the resting pose.
+            auto& random    = Random::getInstance();
+            const auto at   = motion.getCurrentAngles();
+            const auto next = motion::standbyTurn({at.x, at.y}, {random.getInt(-100, 100), random.getInt(30, 60)});
+            motion.moveWithSpeed(next.yaw, next.pitch, 80);
             return;
         }
 
