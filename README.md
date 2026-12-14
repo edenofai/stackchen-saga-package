@@ -10,6 +10,10 @@ On Apple Silicon, the bridge runs Qwen3-ASR, Kokoro TTS, speaker recognition, an
 
 ## Meet StackChan Saga
 
+[![Mike wakes Adam, shows him a red paper crane, and asks him to look up what it means.](docs/stackchan-saga-intro.webp)](docs/stackchan-saga-intro.mp4?raw=true)
+
+[Download the narrated demo with music (MP4, 1 min 6 sec)](docs/stackchan-saga-intro.mp4?raw=true) · [Try the experimental “Hi Adam” wake phrase](#experimental-hi-adam-wake-phrase)
+
 Saga works in two halves: the **bridge** on your Mac (which also works with stock StackChan firmware for voice conversations) and the **Saga firmware** on the robot.
 
 ### Driven by the bridge
