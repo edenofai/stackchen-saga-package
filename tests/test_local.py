@@ -576,7 +576,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         upstream = TestServer(server)
         await upstream.start_server()
         self.addAsyncCleanup(upstream.close)
-        self.enterContext(mock.patch.object(llm, "OPENAI_URL", str(upstream.make_url("/v1"))))
+        self.enterContext(mock.patch.dict(llm.CLOUD, openai=llm.CLOUD["openai"]._replace(url=str(upstream.make_url("/v1")))))
         self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "cloud-key", "LLM_API_KEY": "local-key"}))
         self.enterContext(self.saved(provider="openai", openai_model="gpt-5-mini"))
         async with asyncio.timeout(10):
@@ -590,6 +590,52 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("reasoning", request)
         self.assertIn("speak", [tool["name"] for tool in request["tools"]])
         self.assertEqual(self.speech.spoken, [("Hello!", "english")])
+
+    async def test_claude_and_gemini_stream_speak_tool_calls(self):
+        async def claude(request):
+            self.assertEqual(request.headers["Authorization"], "Bearer claude-key")
+            body = await request.json()
+            self.assertEqual(body["model"], "claude-sonnet-4-6")
+            self.assertIn("speak", [tool["name"] for tool in body["tools"]])
+            events = [
+                {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+                 "model": body["model"], "content": [], "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                {"type": "content_block_start", "index": 0,
+                 "content_block": {"type": "tool_use", "id": "toolu_1", "name": "speak", "input": {}}},
+                {"type": "content_block_delta", "index": 0,
+                 "delta": {"type": "input_json_delta", "partial_json": '{"text":"Hello from Claude!"}'}},
+                {"type": "content_block_stop", "index": 0},
+                {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 8}},
+                {"type": "message_stop"},
+            ]
+            text = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+            return web.Response(text=text, content_type="text/event-stream")
+
+        async def gemini(request):
+            self.assertEqual(request.headers["x-goog-api-key"], "gemini-key")
+            body = await request.json()
+            self.assertIn("speak", [f["name"] for tool in body["tools"] for f in tool["functionDeclarations"]])
+            part = {"functionCall": {"name": "speak", "args": {"text": "Hello from Gemini!"}}}
+            event = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}]}
+            return web.Response(text=f"data: {json.dumps(event)}\n\n", content_type="text/event-stream")
+
+        server = web.Application()
+        server.router.add_post("/v1/messages", claude)
+        server.router.add_post("/v1beta/models/gemini-2.5-flash:streamGenerateContent", gemini)
+        upstream = TestServer(server)
+        await upstream.start_server()
+        self.addAsyncCleanup(upstream.close)
+        for provider, model, key in [("anthropic", "claude-sonnet-4-6", "claude-key"),
+                                     ("gemini", "gemini-2.5-flash", "gemini-key")]:
+            cloud = llm.CLOUD[provider]._replace(url=str(upstream.make_url("")).rstrip("/"))
+            os.environ[cloud.key_env] = key
+            with mock.patch.dict(llm.CLOUD, {provider: cloud}), self.saved(provider=provider, **{f"{provider}_model": model}):
+                async with asyncio.timeout(15):
+                    device, _ = await self.connect([])
+                    await self.say(device, "Hi.")
+                    await self.reply(device)
+                    await device.close()
+                self.assertEqual(self.speech.spoken[-1], (f"Hello from {cloud.label}!", "english"))
 
     async def test_saved_model_applies_from_the_next_conversation(self):
         async with asyncio.timeout(10):

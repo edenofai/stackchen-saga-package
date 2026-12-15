@@ -39,12 +39,16 @@ async function relist() {
   const local = provider === "local";
   fields.get("llm.base_url").box.hidden = !local;
   fields.get("llm.reasoning").box.hidden = !local;
-  fields.get("llm.local_model").box.hidden = !local;
-  fields.get("llm.openai_model").box.hidden = local;
+  for (const option of fields.get("llm.provider").control.options) {
+    const field = fields.get(`llm.${option.value}_model`);
+    if (field) field.box.hidden = option.value !== provider;
+  }
 
   const request = ++modelRequest;
-  const name = local ? "local_model" : "openai_model";
-  const { control, note } = fields.get(`llm.${name}`);
+  const name = `${provider}_model`;
+  const active = fields.get(`llm.${name}`);
+  if (!active) return;
+  const { control, note } = active;
   control.disabled = true;
   control.setAttribute("aria-busy", "true");
   put(control, h("option", { value: "" }, "Loading available models…"));
@@ -98,11 +102,12 @@ function resolve(node) {
 const draftAt = (path) => path.reduce((object, key) => object[key], draft);
 
 function setValue(path, value) {
+  const previous = draftAt(path);
   draftAt(path.slice(0, -1))[path.at(-1)] = value;
   clearError(path);
   const key = path.join(".");
   if (key === "llm.provider") {
-    clearError(["llm", value === "local" ? "openai_model" : "local_model"]);
+    clearError(["llm", `${previous}_model`]);
     if (value !== "local") clearError(["llm", "base_url"]);
     relist();
   }

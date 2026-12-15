@@ -7,6 +7,7 @@ import re
 import time
 
 from aiohttp import ClientError
+from langchain_core.exceptions import ModelError
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from openai import APIError
@@ -129,7 +130,7 @@ class Local:
             listed = await self.models.list(config.provider, config.base_url)
         except llm.ModelError as exc:
             return row("Language model", config.model, str(exc), problem=True)
-        source = "OpenAI" if config.provider == "openai" else config.base_url
+        source = config.base_url if config.provider == "local" else llm.CLOUD[config.provider].label
         if config.model not in listed:
             return row("Language model", config.model, f"{source} doesn't list it", problem=True)
         return row("Language model", config.model, source)
@@ -257,7 +258,7 @@ class Conversation:
             if spoken:
                 logging.info("Replied: %s", " ".join(spoken))
             await self.device.stop()
-        except (APIError, ClientError, ConnectionError, TimeoutError) as exc:
+        except (ModelError, APIError, ClientError, ConnectionError, TimeoutError) as exc:
             logging.warning("Language model request failed: %s", str(exc) or type(exc).__name__)
             await self.device.stop()
         except Exception:  # keep the session alive for the next turn

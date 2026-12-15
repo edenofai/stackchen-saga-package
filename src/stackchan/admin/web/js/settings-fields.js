@@ -1,7 +1,7 @@
 // Schema-driven section, subsection, and field builders for the Settings page.
 import { h } from "./ui.js";
 
-const PROVIDER_LABELS = { openai: "OpenAI ChatGPT", local: "Local" };
+const PROVIDER_LABELS = { openai: "ChatGPT", anthropic: "Claude", gemini: "Gemini", local: "Local" };
 const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
 
 // Keep saved values selectable even when a server no longer lists them.
@@ -133,7 +133,7 @@ function renderField(path, node, value, ctx, layout = "rows") {
   const options = choices(key, node, value, ctx);
   let control, note;
 
-  if (key === "llm.openai_model" || key === "llm.local_model") {
+  if (path[0] === "llm" && key.endsWith("_model")) {
     control = h("select", { id, onchange: (event) => ctx.setValue(path, event.target.value) });
     note = h("p", { class: "help warn", hidden: true });
   } else if (options) {

@@ -4,13 +4,24 @@ import asyncio
 import os
 import re
 import time
+from typing import NamedTuple
 
-from aiohttp import ClientError, ClientSession, ClientTimeout
+from aiohttp import ClientError, ClientSession
 
 
-OPENAI_URL = "https://api.openai.com/v1"
+class Provider(NamedTuple):
+    label: str
+    url: str
+    key_env: str
+
+
+CLOUD = {
+    "openai": Provider("ChatGPT", "https://api.openai.com/v1", "OPENAI_API_KEY"),
+    "anthropic": Provider("Claude", "https://api.anthropic.com", "ANTHROPIC_API_KEY"),
+    "gemini": Provider("Gemini", "https://generativelanguage.googleapis.com", "GEMINI_API_KEY"),
+}
 TIMEOUT = 5  # seconds to wait for the model list
-LIST_TTL = {"local": 10, "openai": 60}  # Local servers can load and unload models frequently.
+LIST_TTL = {"local": 10, **dict.fromkeys(CLOUD, 60)}
 
 
 class ModelError(RuntimeError):
@@ -18,15 +29,16 @@ class ModelError(RuntimeError):
 
 
 def endpoint(provider, base_url):
-    """Only the fixed OpenAI endpoint gets the OpenAI key, even for unsaved settings."""
+    """Cloud keys only go to fixed provider endpoints, even for unsaved settings."""
     if provider == "local":
         return base_url.strip().rstrip("/"), os.environ.get("LLM_API_KEY") or "none"
-    if provider != "openai":
+    cloud = CLOUD.get(provider)
+    if not cloud:
         raise ModelError("Unknown language model provider.")
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    key = os.environ.get(cloud.key_env, "").strip()
     if not key:
-        raise ModelError("Set OPENAI_API_KEY in .env and restart the bridge.")
-    return OPENAI_URL, key
+        raise ModelError(f"Set {cloud.key_env} in .env and restart the bridge.")
+    return cloud.url, key
 
 
 def is_chat_model(model: str) -> bool:
@@ -64,28 +76,63 @@ class ModelCatalog:
             return entry.ids
 
 
+def _gemini_chat(model):
+    # Image and speech generators can advertise generateContent too.
+    name = model["name"]
+    return ("generateContent" in model.get("supportedGenerationMethods", [])
+            and name.startswith("models/gemini-")
+            and not re.search(r"-(audio|image|tts|live|robotics|computer-use|deep-research)", name))
+
+
+async def _list_ids(http, provider, url, key):
+    headers = {"Authorization": f"Bearer {key}"}
+    params = {}
+    if provider == "anthropic":
+        url += "/v1"
+        headers["anthropic-version"] = "2026-10-21"
+        params["limit"] = 1000
+    elif provider == "gemini":
+        url += "/v1beta"
+        headers = {"x-goog-api-key": key}
+        params["pageSize"] = 1000
+
+    ids = []
+    while True:
+        async with http.get(f"{url}/models", headers=headers, params=params, allow_redirects=False) as response:
+            page = await response.json()
+        models = page["models" if provider == "gemini" else "data"]
+        if not isinstance(models, list):
+            raise ValueError("Invalid model list")
+        if provider == "gemini":
+            ids.extend(m["name"].removeprefix("models/") for m in models if _gemini_chat(m))
+            if not page.get("nextPageToken"):
+                return ids
+            params["pageToken"] = page["nextPageToken"]
+        else:
+            ids.extend(m["id"] for m in models)
+            if provider != "anthropic" or not page.get("has_more"):
+                return ids
+            params["after_id"] = page["last_id"]
+
+
 async def _fetch_models(provider, url, key):
+    cloud = CLOUD.get(provider)
     try:
-        async with ClientSession(timeout=ClientTimeout(total=TIMEOUT)) as http:
-            async with http.get(f"{url}/models", headers={"Authorization": f"Bearer {key}"}) as response:
-                if provider == "openai" and response.status in (401, 403):
-                    raise ModelError("OpenAI denied access. Check OPENAI_API_KEY and its permissions.")
-                response.raise_for_status()
-                data = (await response.json())["data"]
-                if not isinstance(data, list):
-                    raise ValueError("Invalid model list")
-                ids = [model["id"] for model in data]
-                if not all(isinstance(model, str) and model.strip() for model in ids):
-                    raise ValueError("Invalid model ID")
-    except (ClientError, TimeoutError, ValueError, KeyError, TypeError):
-        if provider == "openai":
-            raise ModelError("Could not load OpenAI models. Check your connection and try again.") from None
+        async with asyncio.timeout(TIMEOUT), ClientSession(raise_for_status=True) as http:
+            ids = await _list_ids(http, provider, url, key)
+        if not all(isinstance(model, str) and model.strip() for model in ids):
+            raise ValueError("Invalid model ID")
+    except (ClientError, TimeoutError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        if cloud:
+            if getattr(exc, "status", None) in (400, 401, 403):
+                raise ModelError(f"{cloud.label} denied access. Check {cloud.key_env} and its permissions.") from None
+            raise ModelError(f"Could not load {cloud.label} models. Check your connection and try again.") from None
         raise ModelError(f"No OpenAI-compatible server answers at {url}. Check the base URL, or start the server.") from None
 
     if provider == "openai":
         ids = sorted(model for model in ids if is_chat_model(model))
-        if not ids:
-            raise ModelError("OpenAI listed no chat models for this API key.")
-    elif not ids:
+    if not ids:
+        if cloud:
+            raise ModelError(f"{cloud.label} listed no chat models for this API key.")
         raise ModelError("The local server listed no models. Load a model and try again.")
     return ids

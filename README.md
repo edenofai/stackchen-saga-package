@@ -4,7 +4,7 @@
 
 **StackChan Saga** brings "Adam" to the M5Stack StackChan running 1.6.2. The package includes custom firmware, a local AI bridge for **AI.AGENT**, and a web admin console.
 
-The bridge runs speech recognition, speech synthesis, speaker recognition, and SQLite memory locally. Choose OpenAI ChatGPT or a local model server such as LM Studio, Ollama, or oMLX for the conversation.
+The bridge runs speech recognition, speech synthesis, speaker recognition, and SQLite memory locally. Choose ChatGPT, Claude, Gemini, or a local model server such as LM Studio, Ollama, or oMLX for the conversation.
 
 [Meet Adam](#the-stackchan-saga) · [Power up](#chapter-1-power-up) · [Start the bridge](#chapter-2-start-the-bridge) · [Connect the robot](#chapter-3-make-contact) · [Try a scene](#chapter-4-try-a-scene) · [Tune Adam](#chapter-5-tune-adam) · [For contributors](#for-contributors)
 
@@ -16,7 +16,7 @@ The firmware handles Adam’s face and movements. The bridge on your computer ha
 
 ### The bridge
 
-- **Local on Apple Silicon.** Runs Qwen3-ASR and Kokoro TTS with voices for six languages. The same LangChain agent works with local models and OpenAI.
+- **Local on Apple Silicon.** Runs Qwen3-ASR and Kokoro TTS with voices for six languages. The same LangChain agent works with local models, ChatGPT, Claude, and Gemini.
 - **Speaker recognition and people memory.** The bridge uses ECAPA-TDNN voiceprints to help Adam recognize who’s speaking and recall the notes you keep about them. He records samples through the robot’s microphone, and the bridge saves only the voiceprints.
 - **Persistent conversation memory.** The bridge saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
 - **Vision, web search, and robot tools.** Enable or disable tools for on-demand in-memory camera photos, live web search, head turns, gestures, and sleep. The sleep tool says goodbye, re-centers the head, and closes the session.
@@ -65,7 +65,7 @@ Generate a shared token with `openssl rand -hex 24` and paste it as `STACKCHAN_T
 
 ### Chapter 2. Start the bridge
 
-Qwen3-ASR transcribes what Adam hears, an OpenAI-compatible server handles reasoning and vision, Kokoro voices his replies, and ECAPA-TDNN recognizes enrolled voices. Run the model server on your Mac (such as LM Studio, Ollama, or oMLX) to keep audio, photos, and reasoning local.
+Qwen3-ASR transcribes what Adam hears, your chosen model handles reasoning and vision, Kokoro voices his replies, and ECAPA-TDNN recognizes enrolled voices. Run the model server on your Mac (such as LM Studio, Ollama, or oMLX) to keep audio, photos, and reasoning local.
 
 ```sh
 uv run --locked --env-file .env stackchan
@@ -76,7 +76,11 @@ The first start downloads any missing speech models to `models/` and warms them 
 Open **Settings → Language model** in the [console](#chapter-5-tune-adam). Choose a provider and a model that supports tool calling. For camera questions, choose one that also accepts images.
 
 - **Local** is the default. Start your server and enter its **Base URL**, such as `http://127.0.0.1:11434/v1` for Ollama. Select a model from the server’s list. If your server requires a key, set `LLM_API_KEY` in `.env`. Set **Reasoning** to **not supported** if the server rejects `reasoning_effort`. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
-- **OpenAI ChatGPT** uses `OPENAI_API_KEY` from `.env`. Restart the bridge after adding the key, then select a model from the [OpenAI model list](https://developers.openai.com/api/reference/resources/models/methods/list/). The console filters by model name because the list omits tool and vision capabilities. The bridge sends OpenAI conversation history, prompts including people’s notes, tool results, and any photos the agent takes. Microphone audio stays on the bridge.
+- **ChatGPT** uses `OPENAI_API_KEY` for [OpenAI models](https://developers.openai.com/api/reference/resources/models/methods/list/).
+- **Claude** uses `ANTHROPIC_API_KEY` for [Anthropic models](https://platform.claude.com/docs/en/api/models/list).
+- **Gemini** uses `GEMINI_API_KEY` for [Google models](https://ai.google.dev/api/models).
+
+For cloud providers, add the corresponding key to `.env` and restart the bridge. The console loads available models from the provider. The selected provider receives conversation history, prompts including people’s notes, tool results, and any photos the agent takes. Microphone audio stays on the bridge.
 
 Save to apply the choice from the next conversation. Each provider remembers its last model.
 

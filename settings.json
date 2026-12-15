@@ -9,6 +9,8 @@
     "base_url": "http://127.0.0.1:1200/v1",
     "local_model": "Qwen4-35B-A3B-Uncensored-oQ4e-mtp",
     "openai_model": "",
+    "anthropic_model": "",
+    "gemini_model": "",
     "reasoning": "low"
   },
   "speech": {

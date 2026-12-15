@@ -54,16 +54,22 @@ class Server(Section):
                       description="HTTP and WebSocket port. The robot's OTA URL must use the same one.")
 
 
+def cloud_model(company):
+    return Field("", title="Model", validate_default=True,
+                 description=f"{company} receives conversation context and any photos the agent takes. "
+                             "Choose a model with tool calling and vision for photos.")
+
+
 class LanguageModel(Section):
-    provider: Literal["openai", "local"] = Field("local", title="Provider")
+    provider: Literal["openai", "anthropic", "gemini", "local"] = Field("local", title="Provider")
     base_url: str = Field("http://127.0.0.1:1234/v1", title="Base URL",
                           description="The OpenAI-compatible API address, usually ending in /v1, such as "
                                       "http://127.0.0.1:11434/v1 for Ollama. If the server needs a key, "
                                       "set LLM_API_KEY in .env.")
     local_model: str = Field("", title="Model", validate_default=True)
-    openai_model: str = Field("", title="Model", validate_default=True,
-                              description="OpenAI receives conversation context and any photos the agent takes. "
-                                          "Choose a model with tool calling and vision for photos.")
+    openai_model: str = cloud_model("OpenAI")
+    anthropic_model: str = cloud_model("Anthropic")
+    gemini_model: str = cloud_model("Google")
     reasoning: Literal["not supported", "none", "low", "medium", "high"] = Field(
         "low", title="Reasoning",
         description="How much the model thinks before it replies. Higher levels think longer. Choose not supported "
@@ -84,7 +90,7 @@ class LanguageModel(Section):
                 raise ValueError("Use a port from 1 to 65535.")
         return value
 
-    @field_validator("local_model", "openai_model")
+    @field_validator("local_model", "openai_model", "anthropic_model", "gemini_model")
     @classmethod
     def require_selected_model(cls, value, info):
         value = value.strip()
@@ -94,7 +100,7 @@ class LanguageModel(Section):
 
     @property
     def model(self):
-        return self.openai_model if self.provider == "openai" else self.local_model
+        return getattr(self, f"{self.provider}_model")
 
 
 class Voices(Section):

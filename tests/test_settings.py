@@ -70,7 +70,8 @@ class SettingsTest(unittest.TestCase):
     def test_older_file_drops_retired_backend_on_save(self):
         file = copy_settings(self)
         expected = json.loads(file.read_text(encoding="utf-8"))
-        expected["llm"].update(provider="local", local_model="preferred-model", openai_model="")
+        expected["llm"].update(provider="local", local_model="preferred-model", openai_model="",
+                               anthropic_model="", gemini_model="")
         old_data = {**expected, "realtime": {"model": "old-model", "voice": "old-voice"}}
         old_data.pop("llm")
         old_data["tools"] = expected["tools"].copy()
@@ -117,7 +118,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(config.validate(data).llm.base_url, "http://127.0.0.1:1234/v1")
 
     def test_each_provider_requires_its_own_model(self):
-        for provider in ("local", "openai"):
+        for provider in ("local", "openai", "anthropic", "gemini"):
             data = settings.model_dump()
             data["llm"] = {"provider": provider}
             with self.assertRaisesRegex(Invalid, f"llm.{provider}_model"):

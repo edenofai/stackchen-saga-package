@@ -20,6 +20,23 @@ ANSWERED_TOOLS = frozenset({"search_web", "take_photo"})
 async def chat_model(config):
     """Open one model client per session and close its connections on this event loop."""
     url, key = llm.endpoint(config.provider, config.base_url)
+    if config.provider == "anthropic":
+        from anthropic import AsyncAnthropic
+        from langchain_anthropic import ChatAnthropic
+
+        async with AsyncAnthropic(base_url=url, api_key=key) as client:
+            yield ChatAnthropic(model=config.model, async_client=client)
+        return
+
+    if config.provider == "gemini":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        chat = ChatGoogleGenerativeAI(model=config.model, api_key=key, base_url=url, vertexai=False,
+                                      use_interactions_api=False)
+        async with contextlib.aclosing(chat):
+            yield chat
+        return
+
     if config.provider == "openai":
         # Keep conversation state in the bridge's checkpointer.
         chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, use_responses_api=True, store=False)

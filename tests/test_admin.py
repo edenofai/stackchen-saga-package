@@ -290,7 +290,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         upstream = TestServer(server)
         await upstream.start_server()
         self.addAsyncCleanup(upstream.close)
-        self.enterContext(mock.patch.object(llm, "OPENAI_URL", str(upstream.make_url("/v1"))))
+        self.enterContext(mock.patch.dict(llm.CLOUD, openai=llm.CLOUD["openai"]._replace(url=str(upstream.make_url("/v1")))))
         self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "cloud-key", "LLM_API_KEY": "local-key"}))
         path = "/admin/api/models?provider=openai&url=http://127.0.0.1:9/v1"
         for _, body, _ in await asyncio.gather(self.api("GET", path), self.api("GET", path)):
@@ -303,6 +303,42 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("OPENAI_API_KEY", body["error"])
             self.assertNotIn("wrong-secret", body["error"])
             self.assertNotIn("private upstream details", body["error"])
+
+    async def test_claude_and_gemini_model_lists(self):
+        async def claude(request):
+            self.assertEqual(request.headers["Authorization"], "Bearer claude-key")
+            self.assertIn("anthropic-version", request.headers)
+            if request.query.get("after_id") == "claude-a":
+                return web.json_response({"data": [{"id": "claude-b"}], "has_more": False})
+            return web.json_response({"data": [{"id": "claude-a"}], "has_more": True, "last_id": "claude-a"})
+
+        async def gemini(request):
+            self.assertEqual(request.headers["x-goog-api-key"], "gemini-key")
+            self.assertNotIn("Authorization", request.headers)
+            if request.query.get("pageToken") == "next":
+                return web.json_response({"models": [{"name": "models/gemini-pro",
+                                                      "supportedGenerationMethods": ["generateContent"]}]})
+            return web.json_response({"nextPageToken": "next", "models": [
+                {"name": "models/gemini-flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-embedding", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/gemini-flash-image", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-flash-tts", "supportedGenerationMethods": ["generateContent"]},
+            ]})
+
+        server = web.Application()
+        server.router.add_get("/v1/models", claude)
+        server.router.add_get("/v1beta/models", gemini)
+        upstream = TestServer(server)
+        await upstream.start_server()
+        self.addAsyncCleanup(upstream.close)
+        for provider, key, expected in [("anthropic", "claude-key", ["claude-a", "claude-b"]),
+                                        ("gemini", "gemini-key", ["gemini-flash", "gemini-pro"])]:
+            cloud = llm.CLOUD[provider]._replace(url=str(upstream.make_url("")).rstrip("/"))
+            path = f"/admin/api/models?provider={provider}&url=http://127.0.0.1:9/v1"
+            with mock.patch.dict(llm.CLOUD, {provider: cloud}), mock.patch.dict(os.environ, {cloud.key_env: ""}):
+                self.assertIn(cloud.key_env, (await self.api("GET", path))[1]["error"])
+                os.environ[cloud.key_env] = key
+                self.assertEqual((await self.api("GET", path))[1], {"models": expected})
 
     async def test_empty_local_list_is_retryable_and_success_expires(self):
         ids = []
