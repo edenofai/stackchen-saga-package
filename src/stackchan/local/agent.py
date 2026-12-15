@@ -1,4 +1,4 @@
-"""The local agent: LangChain on an OpenAI-compatible server, with a running summary and the latest photo."""
+"""The LangChain agent, with a running summary and the latest photo."""
 
 import contextlib
 import itertools
@@ -17,12 +17,15 @@ ANSWERED_TOOLS = frozenset({"search_web", "take_photo"})
 
 
 @contextlib.asynccontextmanager
-async def chat_model(local):
-    """A chat model as settings.local names it. Its pooled connections belong to this event loop, so they close
-    on leaving the block rather than at garbage collection."""
-    # The field is optional, so leaving it out keeps servers that reject it working.
-    effort = None if local.reasoning == "not supported" else local.reasoning
-    chat = ChatOpenAI(model=local.model, base_url=local.base_url, api_key=llm.KEY, reasoning_effort=effort)
+async def chat_model(config):
+    """Open one model client per session and close its connections on this event loop."""
+    url, key = llm.endpoint(config.provider, config.base_url)
+    if config.provider == "openai":
+        # Keep conversation state in the bridge's checkpointer.
+        chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, use_responses_api=True, store=False)
+    else:
+        effort = None if config.reasoning == "not supported" else config.reasoning
+        chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, reasoning_effort=effort)
     try:
         yield chat
     finally:

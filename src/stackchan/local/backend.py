@@ -1,4 +1,4 @@
-"""Local backend: WebRTC VAD -> Qwen3-ASR -> LangChain agent on an OpenAI-compatible server -> Kokoro."""
+"""Local speech pipeline: WebRTC VAD -> Qwen3-ASR -> LangChain agent -> Kokoro."""
 
 import asyncio
 import contextlib
@@ -58,14 +58,14 @@ class Local:
         self.recorder = speaker.Recorder()
         self.stack = contextlib.AsyncExitStack()
         self.search = self.search_provider = None  # the search callable, and the provider it actually uses
-        self.search_setting = None  # the web_search setting self.search was made for
-        # When Home last asked the server, about which (url, model), and the row it showed.
+        self.search_setting = None  # the provider self.search was made for
+        # When Home last checked the model, the settings it checked and the row it showed.
         self.model_check = (float("-inf"), None, None)
 
     def current_search(self):
-        """The web search settings.local names now, made again once it changes."""
-        if settings.local.web_search != self.search_setting:
-            self.search_setting = settings.local.web_search
+        """Rebuild the search tool only when its provider changes."""
+        if settings.tools.search_provider != self.search_setting:
+            self.search_setting = settings.tools.search_provider
             self.search, self.search_provider = search.make_search(self.search_setting)
         return self.search
 
@@ -103,7 +103,7 @@ class Local:
         instructions = (self.prompts["low-battery"]
                         + f"\nWrite {LEVEL_PLACEHOLDER} exactly once in the opening sentence in place of the whole "
                           f"battery percentage, including the unit. Example: I only have {LEVEL_PLACEHOLDER} battery left.")
-        async with agent.chat_model(settings.local) as chat:
+        async with agent.chat_model(settings.llm) as chat:
             reply = await chat.ainvoke([SystemMessage(instructions), HumanMessage(facts)])  # no history or tools
         line = reply.text.strip()
         pcm, _ = await self.speech.synthesize(fill_battery_level(level, line), "english", mouth_cues=False)
@@ -126,26 +126,28 @@ class Local:
 
     async def model_row(self):
         """The language model and whether its server lists it, asked at most every MODEL_CHECK seconds."""
-        url, model = settings.local.base_url, settings.local.model
+        config = settings.llm
+        source = "OpenAI" if config.provider == "openai" else config.base_url
         asked, asked_about, cached = self.model_check
-        if asked_about == (url, model) and time.monotonic() - asked < MODEL_CHECK:
+        if asked_about == config and time.monotonic() - asked < MODEL_CHECK:
             return cached
-        listed = await llm.models(url)
-        if listed is None:
-            found = row("Language model", model, f"No answer from {url}", problem=True)
-        elif model in listed:
-            found = row("Language model", model, url)
+        try:
+            listed = await llm.models(config.provider, config.base_url)
+        except llm.ModelError as exc:
+            found = row("Language model", config.model, str(exc), problem=True)
         else:
-            found = row("Language model", model, f"{url} doesn't list it", problem=True)
-        self.model_check = (time.monotonic(), (url, model), found)
+            missing = config.model not in listed
+            found = row("Language model", config.model, f"{source} doesn't list it" if missing else source,
+                        problem=missing)
+        self.model_check = (time.monotonic(), config, found)
         return found
 
     async def session(self, device):
-        local = settings.local
-        logging.info("Device %s connected to local speech with %s", device.id, local.model)
+        config = settings.llm
+        logging.info("Device %s connected to local speech with %s", device.id, config.model)
         thread = await self.wake(device.id)
         try:
-            async with agent.chat_model(local) as chat:
+            async with agent.chat_model(config) as chat:
                 await Conversation(self, device, thread, chat).run()
         finally:
             await self.leave(device.id)

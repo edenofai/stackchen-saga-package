@@ -4,7 +4,7 @@
 
 **StackChan Saga** brings "Adam" to the M5Stack StackChan running 1.6.2. The package includes custom firmware, a local AI bridge for **AI.AGENT**, and a web admin console.
 
-The bridge runs Qwen3-ASR, Kokoro TTS, speaker recognition, and SQLite memory locally alongside an OpenAI-compatible model server such as LM Studio, Ollama, or oMLX.
+The bridge runs speech recognition, speech synthesis, speaker recognition, and SQLite memory locally. Choose OpenAI ChatGPT or a local model server such as LM Studio, Ollama, or oMLX for the conversation.
 
 [Meet Adam](#the-stackchan-saga) · [Power up](#chapter-1-power-up) · [Start the bridge](#chapter-2-start-the-bridge) · [Connect the robot](#chapter-3-make-contact) · [Try a scene](#chapter-4-try-a-scene) · [Tune Adam](#chapter-5-tune-adam) · [For contributors](#for-contributors)
 
@@ -16,7 +16,7 @@ The firmware handles Adam’s face and movements. The bridge on your computer ha
 
 ### The bridge
 
-- **Local on Apple Silicon.** Runs Qwen3-ASR and Kokoro TTS with voices for six languages and connects to an OpenAI-compatible model server.
+- **Local on Apple Silicon.** Runs Qwen3-ASR and Kokoro TTS with voices for six languages. The same LangChain agent works with local models and OpenAI.
 - **Speaker recognition and people memory.** The bridge uses ECAPA-TDNN voiceprints to help Adam recognize who’s speaking and recall the notes you keep about them. He records samples through the robot’s microphone, and the bridge saves only the voiceprints.
 - **Persistent conversation memory.** The bridge saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
 - **Vision, web search, and robot tools.** Enable or disable tools for on-demand in-memory camera photos, live web search, head turns, gestures, and sleep. The sleep tool says goodbye, re-centers the head, and closes the session.
@@ -73,11 +73,14 @@ uv run --locked --env-file .env stackchan
 
 The first start downloads any missing speech models to `models/` and warms them up. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16) · [ECAPA-TDNN voice weights](https://huggingface.co/aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX)
 
-Open **Settings → Language model** in the [console](#chapter-5-tune-adam) to point the bridge at your model server.
+Open **Settings → Language model** in the [console](#chapter-5-tune-adam). Choose a provider and a model that supports tool calling. For camera questions, choose one that also accepts images.
 
-- **Base URL & Model:** Start your server and enter its OpenAI-compatible `/v1` address — for example, `http://127.0.0.1:1234/v1` for LM Studio (from its **Developer** tab) or `http://127.0.0.1:11434/v1` for Ollama. **Model** lists what the server exposes; pick one with tool use, plus vision for camera questions. If the server needs an API key, set `LLM_API_KEY` in `.env`. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
-- **Reasoning:** Controls how much the model thinks before replying. `low` (default) reliably triggers tools like nodding for about 2 s extra per reply; `none` is fastest but often only says it nodded; choose `not supported` if the server or model rejects `reasoning_effort`.
-- **Web search:** Uses DuckDuckGo out of the box (no API key needed). Set `TAVILY_API_KEY` in `.env` to enable Tavily.
+- **Local** is the default. Start your server and enter its **Base URL**, such as `http://127.0.0.1:11434/v1` for Ollama. Select a model from the server’s list. If your server requires a key, set `LLM_API_KEY` in `.env`. Set **Reasoning** to **not supported** if the server rejects `reasoning_effort`. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
+- **OpenAI ChatGPT** uses `OPENAI_API_KEY` from `.env`. Restart the bridge after adding the key, then select a model from the [OpenAI model list](https://developers.openai.com/api/reference/resources/models/methods/list/). The console filters by model name because the list omits tool and vision capabilities. The bridge sends OpenAI conversation history, prompts including people’s notes, tool results, and any photos the agent takes. Microphone audio stays on the bridge.
+
+Save to apply the choice from the next conversation. Each provider remembers its last model.
+
+Under **Settings → Tools → Web search**, enable search and choose DuckDuckGo or Tavily. DuckDuckGo works without a key. Tavily requires `TAVILY_API_KEY` in `.env`.
 
 ### Chapter 3. Make contact
 
@@ -128,7 +131,7 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 
 - **Memory** lists the people Adam knows. The bridge adds each person’s name and notes to the system prompt from the next conversation. Wake Adam, wait for his greeting, then press **Record** for each of the five sentences and read it aloud in any language. He stays quiet while his microphone records. Each sample stops when you pause and shows how many seconds of speech it captured. You can retry or skip a sentence that fails. The first new sample replaces the old voiceprint when you record again.
 
-- **Settings** edits `settings.json`: the server address, model server URL, models, per-language voices, reasoning effort, **Web search** (DuckDuckGo by default; Tavily requires `TAVILY_API_KEY` in `.env` and is disabled without it), **Show speech bubble** under **Speech** (off by default), and individual **Tools** toggles. Robot timings and head limits stay in code. Saved settings apply from the next conversation; server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
+- **Settings** edits `settings.json`. Choose the server address, language model provider, model, local reasoning effort, and per-language voices. **Speech** includes the speech bubble switch. **Tools** includes the Web search provider and individual tool switches. Robot timings and head limits stay in code. Saved settings apply from the next conversation; server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)
 

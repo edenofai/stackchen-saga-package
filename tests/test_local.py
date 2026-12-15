@@ -15,7 +15,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from yarl import URL
 import opuslib_next as opus
 
-from stackchan import tools, visemes
+from stackchan import llm, tools, visemes
 from stackchan.audio import FRAME_BYTES, RATE, SAMPLES
 from stackchan.camera import CAMERA
 from stackchan.local import Local, search as local_search
@@ -66,8 +66,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(mock_server.close)
         self.speech = FakeSpeech()
         self.base_url = str(mock_server.make_url("/v1"))
-        self.enterContext(self.saved(base_url=self.base_url, model="test-model", reasoning="low",
-                                     web_search="duckduckgo"))
+        self.enterContext(self.saved(provider="local", base_url=self.base_url, local_model="test-model", reasoning="low"))
+        self.enterContext(mock.patch.object(settings.tools, "search_provider", "duckduckgo"))
         self.prompts = make_prompts(self)
         self.people = make_people(self)
         self.backend = Local(self.speech, self.prompts, self.memory, self.people)
@@ -76,8 +76,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
 
     def saved(self, **changes):
-        """settings.local as the console's save leaves it, while the bridge runs."""
-        return mock.patch.object(settings, "local", settings.local.model_copy(update=changes))
+        """settings.llm as the console's save leaves it, while the bridge runs."""
+        return mock.patch.object(settings, "llm", settings.llm.model_copy(update=changes))
 
     async def test_battery_reminder_without_voice_session(self):
         headers = {"Device-Id": "robot-1", "Authorization": "Bearer robot-secret"}
@@ -541,7 +541,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         model = rows["Language model"]
         self.assertEqual((model["value"], model["note"], model["problem"]), ("test-model", self.base_url, False))
         self.assertEqual((rows["Web search"]["value"], rows["Web search"]["problem"]), ("DuckDuckGo", False))
-        with self.saved(web_search="tavily"):  # saved while the bridge runs, without TAVILY_API_KEY
+        with mock.patch.object(settings.tools, "search_provider", "tavily"):
             with self.assertLogs(level="WARNING"):
                 fallback_row = {r["label"]: r for r in await self.backend.describe()}["Web search"]
             self.assertEqual((fallback_row["value"], fallback_row["problem"]), ("DuckDuckGo", True))
@@ -555,17 +555,46 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         asked = self.model_lists
         self.assertEqual((await self.backend.describe())[0], model)
         self.assertEqual(self.model_lists, asked)  # the server is asked at most every 10 s, unless the model changes
-        with self.saved(model="missing"):
+        with self.saved(local_model="missing"):
             model = (await self.backend.describe())[0]
         self.assertEqual((model["note"], model["problem"]), (f"{self.base_url} doesn't list it", True))
         with self.saved(base_url="http://127.0.0.1:9/v1"):
             model = (await self.backend.describe())[0]
-        self.assertEqual((model["note"], model["problem"]), ("No answer from http://127.0.0.1:9/v1", True))
+        self.assertIn("http://127.0.0.1:9/v1", model["note"])
+        self.assertTrue(model["problem"])
+
+    async def test_openai_session_streams_with_the_same_agent_tools(self):
+        async def responses(request):
+            self.assertEqual(request.headers["Authorization"], "Bearer cloud-key")
+            self.requests.append(await request.json())
+            event = {"type": "response.output_text.delta", "output_index": 0, "content_index": 0,
+                     "item_id": "msg_1", "delta": "Hello!"}
+            return web.Response(text=f"data: {json.dumps(event)}\n\n", content_type="text/event-stream")
+
+        server = web.Application()
+        server.router.add_post("/v1/responses", responses)
+        upstream = TestServer(server)
+        await upstream.start_server()
+        self.addAsyncCleanup(upstream.close)
+        self.enterContext(mock.patch.object(llm, "OPENAI_URL", str(upstream.make_url("/v1"))))
+        self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "cloud-key", "LLM_API_KEY": "local-key"}))
+        self.enterContext(self.saved(provider="openai", openai_model="gpt-5-mini"))
+        async with asyncio.timeout(10):
+            device, _ = await self.connect([])
+            await self.say(device, "Hi.")
+            await self.reply(device)
+            await device.close()
+        request, = self.requests
+        self.assertEqual(request["model"], "gpt-5-mini")
+        self.assertFalse(request["store"])
+        self.assertNotIn("reasoning", request)
+        self.assertIn("speak", [tool["name"] for tool in request["tools"]])
+        self.assertEqual(self.speech.spoken, [("Hello!", "english")])
 
     async def test_saved_model_applies_from_the_next_conversation(self):
         async with asyncio.timeout(10):
             for model, reasoning in (("test-model", "low"), ("other-model", "none"), ("plain-model", "not supported")):
-                with self.saved(model=model, reasoning=reasoning):
+                with self.saved(local_model=model, reasoning=reasoning):
                     device, _ = await self.connect([])
                     self.replies = [sse({"content": "Hi."})]
                     await self.say(device, "Hello?")

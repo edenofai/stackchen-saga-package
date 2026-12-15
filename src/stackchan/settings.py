@@ -46,19 +46,31 @@ class Server(Section):
                       description="HTTP and WebSocket port. The robot's OTA URL must use the same one.")
 
 
-class Local(Section):
+class LanguageModel(Section):
+    provider: Literal["openai", "local"] = Field("local", title="Provider")
     base_url: str = Field("http://127.0.0.1:1234/v1", title="Base URL",
                           description="The OpenAI-compatible API address, usually ending in /v1, such as "
-                                      "http://127.0.0.1:1234/v1 for LM Studio or http://127.0.0.1:11434/v1 for "
-                                      "Ollama. If the server needs a key, set LLM_API_KEY in .env.")
-    model: str = Field(title="Model")
+                                      "http://127.0.0.1:11434/v1 for Ollama. If the server needs a key, "
+                                      "set LLM_API_KEY in .env.")
+    local_model: str = Field("", title="Model", validate_default=True)
+    openai_model: str = Field("", title="Model", validate_default=True,
+                              description="OpenAI receives conversation context and any photos the agent takes. "
+                                          "Choose a model with tool calling and vision for photos.")
     reasoning: Literal["not supported", "none", "low", "medium", "high"] = Field(
         "low", title="Reasoning",
         description="How much the model thinks before it replies. Higher levels think longer. Choose not supported "
                     "for a server that rejects reasoning_effort.")
-    web_search: Literal["duckduckgo", "tavily"] = Field(
-        "duckduckgo", title="Web search",
-        description="DuckDuckGo needs no API key. Tavily requires TAVILY_API_KEY in .env.")
+
+    @field_validator("local_model", "openai_model")
+    @classmethod
+    def require_selected_model(cls, value, info):
+        if info.field_name == f"{info.data.get('provider')}_model" and not value.strip():
+            raise ValueError("Choose a model.")
+        return value
+
+    @property
+    def model(self):
+        return self.openai_model if self.provider == "openai" else self.local_model
 
 
 class Voices(Section):
@@ -87,8 +99,7 @@ class Speech(Section):
                                                                  "restarts.", examples=TTS_MODELS)
     show_speech_bubble: bool = Field(False, strict=True, title="Show speech bubble",
                                      description="Display sentences on the screen as Stackchan speaks.")
-    voices: Voices = Field(title="Voice by language",
-                           description="The Kokoro voice for each language Qwen3-ASR hears.")
+    voices: Voices = Field(title="Voice by language", description="Choose a voice for each language.")
 
 
 class Tools(Section):
@@ -102,6 +113,9 @@ class Tools(Section):
                              description="Capture a photo with StackChan's camera.")
     search_web: bool = Field(True, strict=True, title="Web search",
                              description="Look up current public facts online.")
+    search_provider: Literal["duckduckgo", "tavily"] = Field(
+        "duckduckgo", title="Search provider",
+        description="DuckDuckGo needs no API key. Tavily requires TAVILY_API_KEY in .env.")
     sleep: bool = Field(True, strict=True, title="Sleep",
                         description="Close the session when told goodbye, so StackChan can fall asleep.")
 
@@ -113,11 +127,10 @@ class Settings(Section):
                               json_schema_extra=lambda schema: schema["properties"].update(
                                   {"$schema": {"type": "string"}}))
 
-    server: Server = Field(title="Server", description="Applies when the bridge restarts.")
-    local: Local = Field(title="Language model", description="A model on an OpenAI-compatible server.")
-    speech: Speech = Field(title="Speech", description="Qwen3-ASR listens and Kokoro speaks.")
-    tools: Tools = Field(default_factory=Tools, title="Tools",
-                         description="Enable or disable StackChan's tools. Applies from the next conversation.")
+    server: Server = Field(title="Server", description="Set the address and port the bridge listens on.")
+    llm: LanguageModel = Field(title="Language Model", description="Choose the language model.")
+    speech: Speech = Field(title="Speech", description="Choose how StackChan listens and speaks.")
+    tools: Tools = Field(default_factory=Tools, title="Tools", description="Choose which tools StackChan can use.")
     _root: Path = PrivateAttr(default_factory=Path.cwd)
 
     def path(self, name):
@@ -127,7 +140,7 @@ class Settings(Section):
     def apply(self, new):
         """Run with new, a saved edit. Each setting is read where it is used, so it applies from its next use: the
         next sentence or conversation. The server and the speech models keep their values until a restart."""
-        self.local, self.tools = new.local, new.tools
+        self.llm, self.tools = new.llm, new.tools
         self.speech = new.speech.model_copy(update={"asr": self.speech.asr, "tts": self.speech.tts})
 
 
@@ -173,10 +186,17 @@ def validate(data):
 
 
 def _read_document(text):
-    """Discard the retired backend section when reading an older file."""
+    """Upgrade older files in memory. Only a save changes the file on disk."""
     data = json.loads(text)
     if isinstance(data, dict):
         data.pop("realtime", None)
+        if "llm" not in data and isinstance(data.get("local"), dict):
+            local = data.pop("local")
+            if "model" in local:
+                local["local_model"] = local.pop("model")
+            if "web_search" in local and isinstance(data.setdefault("tools", {}), dict):
+                data["tools"].setdefault("search_provider", local.pop("web_search"))
+            data["llm"] = local
     return data
 
 

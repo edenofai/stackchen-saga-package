@@ -146,7 +146,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
     async def test_edit_settings(self):
         status, body, etag = await self.api("GET", "/admin/api/settings")
         self.assertEqual(status, 200)
-        sections = {"server", "local", "speech", "tools"}
+        sections = {"server", "llm", "speech", "tools"}
         self.assertEqual(set(body["data"]), sections)
         self.assertEqual(set(body["schema"]["properties"]), sections | {"$schema"})
         self.assertEqual(body["schema"]["title"], "StackChan settings")
@@ -154,7 +154,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         data = body["data"]
 
         data["server"]["port"] = 12801
-        data["local"]["reasoning"] = "medium"
+        data["llm"]["reasoning"] = "medium"
         data["speech"].update(asr="mlx-community/Qwen3-ASR-test", tts="mlx-community/Kokoro-test")
         data["speech"]["voices"]["english"] = "af_heart"
         data["speech"]["voices"]["french"] = "af_bella"
@@ -167,9 +167,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, body["etag"]), (200, new_etag))
         saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
         self.assertEqual(saved["$schema"], "./settings.schema.json")
-        self.assertEqual((saved["server"]["port"], saved["local"]["reasoning"]), (12801, "medium"))
+        self.assertEqual((saved["server"]["port"], saved["llm"]["reasoning"]), (12801, "medium"))
         # Reasoning and voices apply on their next use. The port and speech models wait for a restart.
-        self.assertEqual((self.running.local.reasoning, self.running.speech.voices.english), ("medium", "af_heart"))
+        self.assertEqual((self.running.llm.reasoning, self.running.speech.voices.english), ("medium", "af_heart"))
         self.assertEqual((self.running.server.port, self.running.speech.asr, self.running.speech.tts),
                          (settings.server.port, settings.speech.asr, settings.speech.tts))
         _, body, _ = await self.api("GET", "/admin/api/settings")
@@ -230,7 +230,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             _, body, tag = await self.api("GET", path)
             self.assertTrue(body["tavily_available"])
             data = body["data"]
-            data["local"]["web_search"] = "tavily"
+            data["tools"]["search_provider"] = "tavily"
             status, _, tag = await self.api("PUT", path, {"data": data}, tag)
             self.assertEqual(status, 200)
 
@@ -238,7 +238,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             _, body, tag = await self.api("GET", path)
             self.assertFalse(body["tavily_available"])
             data = body["data"]
-            self.assertEqual(data["local"]["web_search"], "tavily")
+            self.assertEqual(data["tools"]["search_provider"], "tavily")
             data["speech"]["show_speech_bubble"] = not data["speech"]["show_speech_bubble"]  # an unrelated edit
             status, _, tag = await self.api("PUT", path, {"data": data}, tag)
             self.assertEqual(status, 200)
@@ -248,9 +248,61 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(error["errors"], [
                 {"path": "speech.voices.french", "message": "af_bella is not a French voice"}])
 
-    async def test_models(self):
+    async def test_openai_models_use_fixed_endpoint_and_cloud_key(self):
         async def models(request):
-            self.assertEqual(request.headers["Authorization"], f"Bearer {llm.KEY}")
+            if request.headers.get("Authorization") != "Bearer cloud-key":
+                return web.json_response({"error": "private upstream details"}, status=401)
+            ids = ["o3-mini", "text-embedding-3-small", "gpt-4o-realtime-preview", "gpt-4.1-mini",
+                   "gpt-image-1", "gpt-4o-mini-transcribe", "gpt-5", "whisper-1"]
+            return web.json_response({"data": [{"id": model} for model in ids]})
+
+        server = web.Application()
+        server.router.add_get("/v1/models", models)
+        upstream = TestServer(server)
+        await upstream.start_server()
+        self.addAsyncCleanup(upstream.close)
+        self.enterContext(mock.patch.object(llm, "OPENAI_URL", str(upstream.make_url("/v1"))))
+        self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "cloud-key", "LLM_API_KEY": "local-key"}))
+        path = "/admin/api/models?provider=openai&url=http://127.0.0.1:9/v1"
+        self.assertEqual((await self.api("GET", path))[1], {"models": ["gpt-4.1-mini", "gpt-5", "o3-mini"]})
+        for key in ("wrong-secret", ""):
+            os.environ["OPENAI_API_KEY"] = key
+            status, body, _ = await self.api("GET", path)
+            self.assertEqual((status, body["models"]), (200, []))
+            self.assertIn("OPENAI_API_KEY", body["error"])
+            self.assertNotIn("wrong-secret", body["error"])
+            self.assertNotIn("private upstream details", body["error"])
+
+    async def test_switch_to_openai_keeps_local_settings(self):
+        path = "/admin/api/settings"
+        _, body, tag = await self.api("GET", path)
+        data = body["data"]
+        data["llm"].update(provider="local", local_model="test-local")
+        status, _, tag = await self.api("PUT", path, {"data": data}, tag)
+        self.assertEqual(status, 200)
+        local = self.running.llm.model
+        data["llm"].update(provider="openai", openai_model="gpt-5-mini")
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            status, error, _ = await self.api("PUT", path, {"data": data}, tag)
+            self.assertEqual(status, 400)
+            self.assertIn("OPENAI_API_KEY", error["errors"][0]["message"])
+            self.assertEqual(self.running.llm.model, local)
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "cloud-key"}):
+            self.assertEqual((await self.api("PUT", path, {"data": data}, tag))[0], 200)
+            self.assertEqual(self.running.llm.model, "gpt-5-mini")
+            _, body, tag = await self.api("GET", path)
+            self.assertFalse(body["restart_needed"])
+            self.assertNotIn("cloud-key", json.dumps(body))
+        data["llm"]["provider"] = "local"
+        self.assertEqual((await self.api("PUT", path, {"data": data}, tag))[0], 200)
+        self.assertEqual(self.running.llm.model, local)
+        self.assertEqual(self.running.llm.openai_model, "gpt-5-mini")
+
+    async def test_models(self):
+        self.enterContext(mock.patch.dict(os.environ, {"LLM_API_KEY": "local-key", "OPENAI_API_KEY": "cloud-key"}))
+
+        async def models(request):
+            self.assertEqual(request.headers["Authorization"], "Bearer local-key")
             return web.json_response({"object": "list", "data": [
                 {"id": "qwen/qwen3.6-35b-a3b", "object": "model"}, {"id": "plain-llm", "object": "model"}]})
 

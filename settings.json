@@ -4,11 +4,12 @@
     "host": "0.0.0.0",
     "port": 12800
   },
-  "local": {
+  "llm": {
+    "provider": "local",
     "base_url": "http://127.0.0.1:1200/v1",
-    "model": "Qwen4-35B-A3B-Uncensored-oQ4e-mtp",
-    "reasoning": "low",
-    "web_search": "tavily"
+    "local_model": "Qwen4-35B-A3B-Uncensored-oQ4e-mtp",
+    "openai_model": "",
+    "reasoning": "low"
   },
   "speech": {
     "asr": "mlx-community/Qwen3-ASR-1.7B-8bit",
@@ -29,6 +30,7 @@
     "gestures": true,
     "take_photo": true,
     "search_web": true,
+    "search_provider": "tavily",
     "sleep": true
   }
 }

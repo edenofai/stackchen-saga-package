@@ -47,16 +47,21 @@ class SettingsTest(unittest.TestCase):
     def test_older_file_drops_retired_backend_on_save(self):
         file = copy_settings(self)
         expected = json.loads(file.read_text(encoding="utf-8"))
-        expected["local"]["model"] = "preferred-model"
+        expected["llm"].update(provider="local", local_model="preferred-model", openai_model="")
         old_data = {**expected, "realtime": {"model": "old-model", "voice": "old-voice"}}
+        old_data.pop("llm")
+        old_data["tools"] = expected["tools"].copy()
+        old_data["local"] = {"model": "preferred-model", "base_url": expected["llm"]["base_url"],
+                             "reasoning": expected["llm"]["reasoning"], "web_search": old_data["tools"].pop("search_provider")}
         old_text = json.dumps(old_data)
         file.write_text(old_text, encoding="utf-8")
 
-        self.assertEqual(load(file).local.model, "preferred-model")
+        self.assertEqual(load(file).llm.model, "preferred-model")
         store = SettingsFile(file)
         data, tag = store.read()
         self.assertNotIn("realtime", data)
-        self.assertEqual(data["local"], expected["local"])
+        self.assertEqual(data["llm"], expected["llm"])
+        self.assertEqual(data["tools"], expected["tools"])
         self.assertEqual(file.read_text(encoding="utf-8"), old_text)
         with self.assertRaisesRegex(Invalid, "realtime: Extra inputs are not permitted"):
             store.save(old_data, tag)
@@ -75,28 +80,33 @@ class SettingsTest(unittest.TestCase):
     def test_reasoning_defaults_to_low(self):
         """A settings.json from before the reasoning setting still loads, thinking a little before each reply."""
         data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
-        del data["local"]["reasoning"]
-        self.assertEqual(config.validate(data).local.reasoning, "low")
-        self.assertEqual(config.validate({**data, "local": {**data["local"], "reasoning": "not supported"}}).local.reasoning,
+        del data["llm"]["reasoning"]
+        self.assertEqual(config.validate(data).llm.reasoning, "low")
+        self.assertEqual(config.validate({**data, "llm": {**data["llm"], "reasoning": "not supported"}}).llm.reasoning,
                          "not supported")
         with self.assertRaises(Invalid):
-            config.validate({**data, "local": {**data["local"], "reasoning": "maximum"}})
+            config.validate({**data, "llm": {**data["llm"], "reasoning": "maximum"}})
 
     def test_base_url_defaults_to_lm_studio(self):
         """A settings.json from before the base_url setting still loads, with LM Studio's server as before."""
         data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
-        del data["local"]["base_url"]
-        self.assertEqual(config.validate(data).local.base_url, "http://127.0.0.1:1234/v1")
+        del data["llm"]["base_url"]
+        self.assertEqual(config.validate(data).llm.base_url, "http://127.0.0.1:1234/v1")
+
+    def test_each_provider_requires_its_own_model(self):
+        for provider in ("local", "openai"):
+            data = settings.model_dump()
+            data["llm"] = {"provider": provider}
+            with self.assertRaisesRegex(Invalid, f"llm.{provider}_model"):
+                config.validate(data)
+            data["llm"][f"{provider}_model"] = "my-model"
+            self.assertEqual(config.validate(data).llm.model, "my-model")
 
     def test_web_search_defaults_to_duckduckgo(self):
-        """A settings.json from before the web_search setting defaults to DuckDuckGo."""
-        data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
-        del data["local"]["web_search"]
-        self.assertEqual(config.validate(data).local.web_search, "duckduckgo")
-        self.assertEqual(config.validate({**data, "local": {**data["local"], "web_search": "tavily"}}).local.web_search,
-                         "tavily")
+        self.assertEqual(config.Tools().search_provider, "duckduckgo")
+        self.assertEqual(config.Tools(search_provider="tavily").search_provider, "tavily")
         with self.assertRaises(Invalid):
-            config.validate({**data, "local": {**data["local"], "web_search": "bing"}})
+            config.validate({**settings.model_dump(), "tools": {"search_provider": "bing"}})
 
     def test_bad_files_explain_themselves(self):
         folder = temp_folder(self)
@@ -144,7 +154,7 @@ class SettingsTest(unittest.TestCase):
         loaded = config.validate(data)
         self.assertEqual(loaded.tools.model_dump(), {
             "show_emotion": True, "look": True, "gestures": True,
-            "take_photo": True, "search_web": True, "sleep": True,
+            "take_photo": True, "search_web": True, "search_provider": "duckduckgo", "sleep": True,
         })
         with self.assertRaises(Invalid):
             config.validate({**data, "tools": {"gestures": "yes"}})

@@ -136,10 +136,11 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             await look_tool.ainvoke({"yaw": 0, "pitch": 20})
 
     def test_registry_settings_match_settings_model(self):
-        self.assertEqual({entry.setting for entry in REGISTRY}, set(Tools.model_fields) - {"show_emotion", "gestures"})
+        self.assertEqual({entry.setting for entry in REGISTRY},
+                         set(Tools.model_fields) - {"show_emotion", "gestures", "search_provider"})
 
     def test_all_optional_tools_disabled_keeps_turn_taking_tools(self):
-        disabled = Tools(**dict.fromkeys(Tools.model_fields, False))
+        disabled = Tools(**{name: False for name, field in Tools.model_fields.items() if field.annotation is bool})
         toolbox = Toolbox(self.device, self.search, enabled=disabled)
         self.assertEqual([tool.name for tool in toolbox.langchain_tools()], ["speak", "stay_quiet"])
         self.assertEqual([tool["name"] for tool in tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=disabled)],

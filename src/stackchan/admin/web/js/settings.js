@@ -3,12 +3,12 @@ import { api, failed } from "./api.js";
 import { renderField, renderSection } from "./settings-fields.js";
 import { SAVE_TITLE, app, h, navItem, notice, pageHead, plural, put, showing, subtle, toast } from "./ui.js";
 
-const INTRO = "Configure Stackchan Saga gateway. The server and speech models apply when the bridge restarts.";
+const INTRO = "Most changes apply from the next conversation. Restart the bridge after changing server settings or speech models.";
 
 let settings = null;        // { data, schema, etag, restart_needed }
 let settingsError = null;   // why settings.json didn't load, shown on the Settings tab
 let draft = null;           // unsaved settings
-let llm = { url: null, models: [], error: null };  // the model ids the server at local.base_url lists
+let llm = { models: [] };   // the current provider's model list or pending request
 const fields = new Map();   // settings path -> { box, message, node, layout } for showing errors and redrawing a field
 let stopSpy = null;         // detaches the sidebar scroll-spy when settings re-renders or closes
 
@@ -24,28 +24,40 @@ function countChanges(a, b) {
 
 export async function load() {
   loadSettings(await api("/admin/api/settings"));
-  await listModels();
 }
 
-// Ask the server at the draft's base URL for its models, unless it has listed them already. Returns true if it asked.
-async function listModels() {
-  const url = draft?.local?.base_url;
-  if (!url || (url === llm.url && !llm.error)) return false;
-  const { data } = await api(`/admin/api/models?${new URLSearchParams({ url })}`);
-  if (draft?.local?.base_url !== url) return false;  // the URL changed again while this server answered
-  llm = { url, models: data.models || [], error: data.error || null };
-  return true;
-}
-
-// Offer the models of the server the base URL now names, saved or not.
+// List only the active provider, without delaying the rest of the console.
 async function relist() {
-  try {
-    if (!(await listModels())) return;
-  } catch (error) { failed(error); return; }
-  const entry = fields.get("local.model");
-  if (entry && showing("settings")) {
-    entry.box.replaceWith(renderField(["local", "model"], entry.node, draft.local.model, fieldContext(), entry.layout));
+  const { provider = "local", base_url = "" } = draft.llm || {};
+  const local = provider === "local";
+  fields.get("llm.base_url").box.hidden = !local;
+  fields.get("llm.reasoning").box.hidden = !local;
+  fields.get("llm.local_model").box.hidden = !local;
+  fields.get("llm.openai_model").box.hidden = local;
+
+  const query = new URLSearchParams({ provider });
+  if (local) query.set("url", base_url);
+  const source = query.toString();
+  if (source === llm.source && !llm.error) return;
+
+  const name = local ? "local_model" : "openai_model";
+  function redraw() {
+    const entry = fields.get(`llm.${name}`);
+    entry.box.replaceWith(renderField(["llm", name], entry.node, draft.llm?.[name], fieldContext()));
   }
+
+  const request = { source, models: [], loading: true };
+  llm = request;
+  redraw();
+  let result;
+  try {
+    result = (await api(`/admin/api/models?${source}`)).data;
+  } catch (error) {
+    result = { error: error.message };
+  }
+  if (llm !== request) return;  // switched providers or URLs while waiting
+  llm = { source, models: result.models || [], error: result.error };
+  if (showing("settings")) redraw();
 }
 
 // A settings.json that doesn't load closes only the Settings tab, so Home can still show what went wrong.
@@ -72,6 +84,11 @@ const draftAt = (path) => path.reduce((object, key) => object[key], draft);
 function setValue(path, value) {
   draftAt(path.slice(0, -1))[path.at(-1)] = value;
   clearError(path);
+  if (path.join(".") === "llm.provider") {
+    clearError(["llm", value === "local" ? "openai_model" : "local_model"]);
+    relist();
+  }
+  if (path.join(".") === "tools.search_web") fields.get("tools.search_provider").box.hidden = !value;
   updateSaveBar();
 }
 
@@ -79,7 +96,7 @@ const fieldContext = () => ({
   resolve, draftAt, setValue, llm,
   register: (key, entry) => fields.set(key, entry),
   tavilyAvailable: Boolean(settings?.tavily_available),
-  onBaseUrlChange: relist,
+  relist,
 });
 
 function bindScrollSpy(sections) {
@@ -167,7 +184,7 @@ export function render() {
   jumpTo = bindScrollSpy(sections) || jumpTo;
   renderBanner();
   updateSaveBar();
-  relist();  // the base URL may name another server since the last list, or its server may have started
+  relist();
 }
 
 // justSaved: say when the saved settings apply, until the next edit redraws the bar.

@@ -1,15 +1,20 @@
 // Schema-driven section, subsection, and field builders for the Settings page.
-import { h } from "./ui.js";
+import { h, subtle } from "./ui.js";
 
+const PROVIDER_LABELS = { openai: "OpenAI ChatGPT", local: "Local" };
+const isModel = (key) => key === "llm.openai_model" || key === "llm.local_model";
 const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
 
-// A dropdown's options: the server's models for the local model, else the schema's enum or examples. The saved value
-// stays selectable when the list lacks it, so opening the page never changes a setting.
+// Keep saved values selectable even when a server no longer lists them.
 function choices(key, node, value, ctx) {
   let options;
-  if (key === "local.model") {
+  if (isModel(key)) {
+    if (ctx.llm.loading) return [{ value, label: "Loading available models…" }];
     options = ctx.llm.models.map((id) => ({ value: id, label: id }));
-  } else if (key === "local.web_search" && node.enum) {
+    if (!value) options.unshift({ value: "", label: "Choose a model", disabled: true });
+  } else if (key === "llm.provider") {
+    options = node.enum.map((value) => ({ value, label: PROVIDER_LABELS[value] }));
+  } else if (key === "tools.search_provider" && node.enum) {
     options = node.enum.map((option) => {
       const disabled = option === "tavily" && !ctx.tavilyAvailable;
       const name = SEARCH_LABELS[option] || option;
@@ -25,17 +30,28 @@ function choices(key, node, value, ctx) {
 }
 
 function noteFor(key, value, ctx) {
-  const text = key === "local.model" ? ctx.llm.error
-    : key === "local.web_search" && value === "tavily" && !ctx.tavilyAvailable
-      ? "TAVILY_API_KEY is not set in .env. Using DuckDuckGo until you add it or switch to DuckDuckGo."
-    : null;
-  return text ? h("p", { class: "help warn" }, text) : null;
+  if (isModel(key) && ctx.llm.error) {
+    return h("p", { class: "help warn" }, ctx.llm.error, " ", subtle("Retry", ctx.relist));
+  }
+  if (key === "tools.search_provider" && value === "tavily" && !ctx.tavilyAvailable) {
+    return h("p", { class: "help warn" }, "TAVILY_API_KEY is missing. Using DuckDuckGo until you add it.");
+  }
+  return null;
 }
 
 function children(path, node, ctx, layout = "rows") {
   const value = ctx.draftAt(path) || {};
   const className = layout === "rows" ? "fields" : `fields fields--${layout}`;
   return h("div", { class: className }, Object.entries(node.properties).map(([key, child]) => {
+    if (layout === "toggles" && key === "search_provider") return null;
+    if (layout === "toggles" && key === "search_web") {
+      const toggle = renderField([...path, key], child, value[key], ctx, layout);
+      const provider = renderField([...path, "search_provider"], node.properties.search_provider,
+                                   value.search_provider, ctx, "compact");
+      provider.hidden = !value.search_web;
+      toggle.append(provider);
+      return toggle;
+    }
     const resolved = ctx.resolve(child);
     return resolved.type === "object" && resolved.properties
       ? renderSubsection([...path, key], resolved, ctx)
@@ -46,8 +62,7 @@ function children(path, node, ctx, layout = "rows") {
 export function renderSection(path, node, ctx) {
   const key = path.at(-1);
   const message = h("p", { class: "error", hidden: true });
-  const props = Object.values(node.properties).map(ctx.resolve);
-  const toggleGrid = props.length > 0 && props.every((child) => child.type === "boolean");
+  const toggleGrid = key === "tools";
   const meta = key === "server" ? h("span", { class: "meta-pill" }, "Restart required") : null;
   const box = h("details", { class: "card section", open: true, "data-section": key },
     h("summary", {},
@@ -131,9 +146,11 @@ export function renderField(path, node, value, ctx, layout = "rows") {
   let control;
 
   if (options) {
-    control = h("select", { id, onchange: (event) => {
+    const loading = isModel(key) && ctx.llm.loading;
+    control = h("select", { id, "aria-busy": loading ? "true" : null,
+                            disabled: isModel(key) && !ctx.llm.models.length, onchange: (event) => {
       ctx.setValue(path, event.target.value);
-      if (key === "local.web_search" && note) note.hidden = event.target.value !== "tavily";
+      if (key === "tools.search_provider" && note) note.hidden = event.target.value !== "tavily";
     } }, options.map((option) => h("option", { value: option.value, selected: option.value === value,
                                                disabled: option.disabled }, option.label)));
   } else if (node.type === "integer") {
@@ -143,7 +160,7 @@ export function renderField(path, node, value, ctx, layout = "rows") {
   } else {
     control = h("input", { id, type: "text", value: value ?? "", spellcheck: "false", autocomplete: "off",
                            oninput: (event) => ctx.setValue(path, event.target.value),
-                           onchange: key === "local.base_url" ? ctx.onBaseUrlChange : null });
+                           onchange: key === "llm.base_url" ? ctx.relist : null });
   }
 
   const message = h("p", { class: "error", hidden: true });

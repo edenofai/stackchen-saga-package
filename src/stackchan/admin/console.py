@@ -126,6 +126,9 @@ class Admin:
         # A missing TAVILY_API_KEY doesn't block a save: the bridge falls back to DuckDuckGo, and Home and Settings say so.
         def save(if_match):
             validated = validate(body["data"])
+            switching = validated.llm.provider != self.running.llm.provider
+            if switching and validated.llm.provider == "openai" and not os.environ.get("OPENAI_API_KEY", "").strip():
+                raise Invalid([{"path": "llm.provider", "message": llm.MISSING_OPENAI_KEY}])
             tag = self.settings_file.save(body["data"], if_match)
             self.running.apply(validated)
             return tag
@@ -133,12 +136,11 @@ class Admin:
         return saved(save, request)
 
     async def models(self, request):
-        """The models the server at ?url= lists, for the local model dropdown: the page's base URL, saved or not."""
-        url = request.query.get("url", "")
-        listed = await llm.models(url)
-        if listed is None:
-            return web.json_response({"models": [], "error": f"No OpenAI-compatible server answers at {url}. "
-                                                            "Check the base URL, or start the server."})
+        """List models for the draft provider. Only Local uses the draft URL."""
+        try:
+            listed = await llm.models(request.query.get("provider", "local"), request.query.get("url", ""))
+        except llm.ModelError as exc:
+            return web.json_response({"models": [], "error": str(exc)})
         return web.json_response({"models": listed})
 
 

@@ -1,16 +1,32 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
-    "Local": {
+    "LanguageModel": {
       "additionalProperties": false,
       "properties": {
+        "provider": {
+          "default": "local",
+          "enum": [
+            "openai",
+            "local"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
         "base_url": {
           "default": "http://127.0.0.1:1234/v1",
-          "description": "The OpenAI-compatible API address, usually ending in /v1, such as http://127.0.0.1:1234/v1 for LM Studio or http://127.0.0.1:11434/v1 for Ollama. If the server needs a key, set LLM_API_KEY in .env.",
+          "description": "The OpenAI-compatible API address, usually ending in /v1, such as http://127.0.0.1:11434/v1 for Ollama. If the server needs a key, set LLM_API_KEY in .env.",
           "title": "Base URL",
           "type": "string"
         },
-        "model": {
+        "local_model": {
+          "default": "",
+          "title": "Model",
+          "type": "string"
+        },
+        "openai_model": {
+          "default": "",
+          "description": "OpenAI receives conversation context and any photos the agent takes. Choose a model with tool calling and vision for photos.",
           "title": "Model",
           "type": "string"
         },
@@ -26,22 +42,9 @@
           ],
           "title": "Reasoning",
           "type": "string"
-        },
-        "web_search": {
-          "default": "duckduckgo",
-          "description": "DuckDuckGo needs no API key. Tavily requires TAVILY_API_KEY in .env.",
-          "enum": [
-            "duckduckgo",
-            "tavily"
-          ],
-          "title": "Web search",
-          "type": "string"
         }
       },
-      "required": [
-        "model"
-      ],
-      "title": "Local",
+      "title": "LanguageModel",
       "type": "object"
     },
     "Server": {
@@ -95,7 +98,7 @@
         },
         "voices": {
           "$ref": "#/$defs/Voices",
-          "description": "The Kokoro voice for each language Qwen3-ASR hears.",
+          "description": "Choose a voice for each language.",
           "title": "Voice by language"
         }
       },
@@ -139,6 +142,16 @@
           "description": "Look up current public facts online.",
           "title": "Web search",
           "type": "boolean"
+        },
+        "search_provider": {
+          "default": "duckduckgo",
+          "description": "DuckDuckGo needs no API key. Tavily requires TAVILY_API_KEY in .env.",
+          "enum": [
+            "duckduckgo",
+            "tavily"
+          ],
+          "title": "Search provider",
+          "type": "string"
         },
         "sleep": {
           "default": true,
@@ -254,20 +267,20 @@
   "properties": {
     "server": {
       "$ref": "#/$defs/Server",
-      "description": "Applies when the bridge restarts."
+      "description": "Set the address and port the bridge listens on."
     },
-    "local": {
-      "$ref": "#/$defs/Local",
-      "description": "A model on an OpenAI-compatible server.",
-      "title": "Language model"
+    "llm": {
+      "$ref": "#/$defs/LanguageModel",
+      "description": "Choose the language model.",
+      "title": "Language Model"
     },
     "speech": {
       "$ref": "#/$defs/Speech",
-      "description": "Qwen3-ASR listens and Kokoro speaks."
+      "description": "Choose how StackChan listens and speaks."
     },
     "tools": {
       "$ref": "#/$defs/Tools",
-      "description": "Enable or disable StackChan's tools. Applies from the next conversation."
+      "description": "Choose which tools StackChan can use."
     },
     "$schema": {
       "type": "string"
@@ -275,7 +288,7 @@
   },
   "required": [
     "server",
-    "local",
+    "llm",
     "speech"
   ],
   "title": "StackChan settings",
