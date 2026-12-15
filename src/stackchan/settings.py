@@ -20,8 +20,6 @@ SCHEMA_REF = "./settings.schema.json"
 PATHS = {"prompts": "prompts", "models": "models", "memory": "memory.sqlite", "people": "people.sqlite"}
 
 # What the console's dropdowns offer, also listed as examples in settings.schema.json so editors suggest them.
-REALTIME_MODELS = ["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2"]
-REALTIME_VOICES = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"]
 ASR_MODELS = ["mlx-community/Qwen3-ASR-0.6B-8bit", "mlx-community/Qwen3-ASR-1.7B-8bit"]
 TTS_MODELS = ["mlx-community/Kokoro-82M-bf16"]
 # Kokoro's voices for the languages below. A voice's first letter is its language code: af_bella, zf_xiaobei.
@@ -48,11 +46,6 @@ class Server(Section):
                       description="HTTP and WebSocket port. The robot's OTA URL must use the same one.")
 
 
-class Realtime(Section):
-    model: str = Field(title="Model", description="OpenAI Realtime model.", examples=REALTIME_MODELS)
-    voice: str = Field(title="Voice", description="The voice StackChan speaks with.", examples=REALTIME_VOICES)
-
-
 class Local(Section):
     base_url: str = Field("http://127.0.0.1:1234/v1", title="Base URL",
                           description="The OpenAI-compatible API address, usually ending in /v1, such as "
@@ -65,7 +58,7 @@ class Local(Section):
                     "for a server that rejects reasoning_effort.")
     web_search: Literal["duckduckgo", "tavily"] = Field(
         "duckduckgo", title="Web search",
-        description="Search engine for Local mode. DuckDuckGo needs no API key; Tavily requires TAVILY_API_KEY in .env.")
+        description="DuckDuckGo needs no API key. Tavily requires TAVILY_API_KEY in .env.")
 
 
 class Voices(Section):
@@ -121,9 +114,8 @@ class Settings(Section):
                                   {"$schema": {"type": "string"}}))
 
     server: Server = Field(title="Server", description="Applies when the bridge restarts.")
-    realtime: Realtime = Field(title="OpenAI Realtime", description="Used with --realtime. Must have an OpenAI API key in .env to use this mode.")
-    local: Local = Field(title="Local agent", description="Used by default: a model on an OpenAI-compatible server.")
-    speech: Speech = Field(title="Local speech", description="Used by default: Qwen3-ASR listens, Kokoro speaks.")
+    local: Local = Field(title="Local agent", description="A model on an OpenAI-compatible server.")
+    speech: Speech = Field(title="Local speech", description="Qwen3-ASR listens and Kokoro speaks.")
     tools: Tools = Field(default_factory=Tools, title="Tools",
                          description="Enable or disable StackChan's tools. Applies from the next conversation.")
     _root: Path = PrivateAttr(default_factory=Path.cwd)
@@ -135,7 +127,7 @@ class Settings(Section):
     def apply(self, new):
         """Run with new, a saved edit. Each setting is read where it is used, so it applies from its next use: the
         next sentence or conversation. The server and the speech models keep their values until a restart."""
-        self.realtime, self.local, self.tools = new.realtime, new.local, new.tools
+        self.local, self.tools = new.local, new.tools
         self.speech = new.speech.model_copy(update={"asr": self.speech.asr, "tts": self.speech.tts})
 
 
@@ -180,10 +172,18 @@ def validate(data):
         raise Invalid(problems(exc)) from None
 
 
+def _read_document(text):
+    """Discard the retired backend section when reading an older file."""
+    data = json.loads(text)
+    if isinstance(data, dict):
+        data.pop("realtime", None)
+    return data
+
+
 def load(file=FILE):
     file = Path(file)
     try:
-        data = json.loads(file.read_text(encoding="utf-8"))
+        data = _read_document(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise SettingsError(f"{file} is missing. Run the bridge from the project folder, or set STACKCHAN_SETTINGS.")
     except json.JSONDecodeError as exc:
@@ -218,7 +218,7 @@ class SettingsFile:
     def read(self):
         """Return (settings without $schema, ETag)."""
         text = self.file.read_text(encoding="utf-8")
-        data = json.loads(text)
+        data = _read_document(text)
         data.pop("$schema", None)
         try:
             data = validate(data).model_dump(mode="json")  # include defaults when editing an older file

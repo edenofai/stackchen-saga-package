@@ -29,7 +29,7 @@
         },
         "web_search": {
           "default": "duckduckgo",
-          "description": "Search engine for Local mode. DuckDuckGo needs no API key; Tavily requires TAVILY_API_KEY in .env.",
+          "description": "DuckDuckGo needs no API key. Tavily requires TAVILY_API_KEY in .env.",
           "enum": [
             "duckduckgo",
             "tavily"
@@ -42,44 +42,6 @@
         "model"
       ],
       "title": "Local",
-      "type": "object"
-    },
-    "Realtime": {
-      "additionalProperties": false,
-      "properties": {
-        "model": {
-          "description": "OpenAI Realtime model.",
-          "examples": [
-            "gpt-realtime-2.1",
-            "gpt-realtime-2.1-mini",
-            "gpt-realtime-2"
-          ],
-          "title": "Model",
-          "type": "string"
-        },
-        "voice": {
-          "description": "The voice StackChan speaks with.",
-          "examples": [
-            "marin",
-            "cedar",
-            "alloy",
-            "ash",
-            "ballad",
-            "coral",
-            "echo",
-            "sage",
-            "shimmer",
-            "verse"
-          ],
-          "title": "Voice",
-          "type": "string"
-        }
-      },
-      "required": [
-        "model",
-        "voice"
-      ],
-      "title": "Realtime",
       "type": "object"
     },
     "Server": {
@@ -294,19 +256,14 @@
       "$ref": "#/$defs/Server",
       "description": "Applies when the bridge restarts."
     },
-    "realtime": {
-      "$ref": "#/$defs/Realtime",
-      "description": "Used with --realtime. Must have an OpenAI API key in .env to use this mode.",
-      "title": "OpenAI Realtime"
-    },
     "local": {
       "$ref": "#/$defs/Local",
-      "description": "Used by default: a model on an OpenAI-compatible server.",
+      "description": "A model on an OpenAI-compatible server.",
       "title": "Local agent"
     },
     "speech": {
       "$ref": "#/$defs/Speech",
-      "description": "Used by default: Qwen3-ASR listens, Kokoro speaks.",
+      "description": "Qwen3-ASR listens and Kokoro speaks.",
       "title": "Local speech"
     },
     "tools": {
@@ -319,7 +276,6 @@
   },
   "required": [
     "server",
-    "realtime",
     "local",
     "speech"
   ],

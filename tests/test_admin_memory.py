@@ -138,22 +138,20 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.people.all(), [])
 
     async def test_bridge_that_cannot_record(self):
-        realtime = await self.serve(Backend())
+        bridge = await self.serve(Backend())
         anna = await self.add("Anna")
-        status, body = await self.api("GET", PEOPLE, client=realtime)
+        status, body = await self.api("GET", PEOPLE, client=bridge)
         self.assertEqual((status, body["recording"], len(body["people"])), (200, False, 1))
-        status, body = await self.api("POST", f"{PEOPLE}/{anna}/voice", client=realtime)
+        status, body = await self.api("POST", f"{PEOPLE}/{anna}/voice", client=bridge)
         self.assertEqual(status, 409)
-        self.assertIn("Local mode", body["error"])
+        self.assertEqual(body["error"], "Voice recording is unavailable on this bridge.")
         self.assertNotIn("stopped", body)
-        self.assertEqual(await self.api("DELETE", LISTENING, client=realtime), (200, {}))
+        self.assertEqual(await self.api("DELETE", LISTENING, client=bridge), (200, {}))
 
-    async def test_local_preview_names_the_people(self):
+    async def test_preview_names_the_people(self):
         await self.add("Anna", "Jeffrey's sister.")
-        _, local = await self.api("GET", "/admin/api/preview?backend=local")
-        self.assertEqual(local["system"], f"Test prompt\n\nPeople you know:\n- Anna: Jeffrey's sister.\n\n{HEARD}")
-        _, realtime = await self.api("GET", "/admin/api/preview?backend=realtime")
-        self.assertEqual(realtime["system"], "Test prompt")
+        _, preview = await self.api("GET", "/admin/api/preview")
+        self.assertEqual(preview["system"], f"Test prompt\n\nPeople you know:\n- Anna: Jeffrey's sister.\n\n{HEARD}")
 
 
 if __name__ == "__main__":

@@ -232,12 +232,6 @@ class Device:
             if queued > self.LEAD:
                 await asyncio.sleep(queued - self.LEAD)
 
-    def played_samples(self):
-        if self._play_start is None:
-            return 0
-        elapsed = asyncio.get_running_loop().time() - self._play_start
-        return min(self.sent_samples, max(0, int(elapsed * RATE)))
-
     async def stop(self):
         self._epoch += 1
         self._pcm.clear()

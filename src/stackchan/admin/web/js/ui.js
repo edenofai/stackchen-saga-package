@@ -49,7 +49,7 @@ export function notice(kind, message, { items, actions, alert = true } = {}) {
 export const subtle = (label, onclick) => h("button", { type: "button", class: "btn subtle", onclick }, label);
 
 // A sidebar entry; its dot shows while what it points to has unsaved changes.
-export function navItem(key, label, onclick, extra) {
+export function navItem(key, label, onclick) {
   return h("li", {}, h("button", { type: "button", class: "item", "data-key": key, onclick },
-    h("span", { class: "name" }, label), extra, h("span", { class: "dot", title: "Unsaved" })));
+    h("span", { class: "name" }, label), h("span", { class: "dot", title: "Unsaved" })));
 }

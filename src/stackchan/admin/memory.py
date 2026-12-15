@@ -16,7 +16,7 @@ class Memory:
 
     def register(self, app, authorize, backend):
         self.backend = backend
-        self.records = hasattr(backend, "voice_sample")  # Local records voices; Realtime has no voiceprints
+        self.records = hasattr(backend, "voice_sample")
         app.router.add_get(BASE + "/people", authorize(self.list_people))
         app.router.add_post(BASE + "/people", authorize(self.save))
         app.router.add_put(PERSON, authorize(self.save))
@@ -52,8 +52,7 @@ class Memory:
         starts their voice over from it, so a new recording drops the old voice only once it has a sample."""
         person_id = int(request.match_info["id"])
         if not self.records:
-            return problem(409, "Voices are recorded in Local mode, and this bridge runs Realtime. "
-                                "Restart it without --realtime to record one.")
+            return problem(409, "Voice recording is unavailable on this bridge.")
         if self.people.get(person_id) is None:
             return problem(404, GONE)
         try:

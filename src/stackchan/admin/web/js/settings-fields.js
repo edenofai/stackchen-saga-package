@@ -2,12 +2,6 @@
 import { h } from "./ui.js";
 
 const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
-const SECTION_BADGES = {
-  server: { label: "Restart required", class: "meta-pill" },
-  realtime: { label: "Realtime", class: "badge realtime" },
-  local: { label: "Local", class: "badge local" },
-  speech: { label: "Local", class: "badge local" },
-};
 
 // A dropdown's options: the server's models for the local model, else the schema's enum or examples. The saved value
 // stays selectable when the list lacks it, so opening the page never changes a setting.
@@ -54,8 +48,7 @@ export function renderSection(path, node, ctx) {
   const message = h("p", { class: "error", hidden: true });
   const props = Object.values(node.properties).map(ctx.resolve);
   const toggleGrid = props.length > 0 && props.every((child) => child.type === "boolean");
-  const badge = SECTION_BADGES[key];
-  const meta = badge ? h("span", { class: badge.class }, badge.label) : null;
+  const meta = key === "server" ? h("span", { class: "meta-pill" }, "Restart required") : null;
   const box = h("details", { class: "card section", open: true, "data-section": key },
     h("summary", {},
       h("span", { class: "section-title" },

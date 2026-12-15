@@ -4,7 +4,7 @@
 
 **XiaoZhi protocol** is the connection protocol AI.AGENT uses to exchange audio and device messages with its configured voice server.
 
-**Current date and time** is the bridge’s clock reading for the current user turn, expressed in the robot’s configured timezone. The bridge’s timezone applies when the robot’s timezone is unavailable or invalid. Local and Realtime use this reading to interpret phrases like “today” and “tomorrow morning.”
+**Current date and time** is the bridge’s clock reading for the current user turn, expressed in the robot’s configured timezone. The bridge’s timezone applies when the robot’s timezone is unavailable or invalid. The model uses this reading to interpret phrases like “today” and “tomorrow morning.”
 
 **Session** is one WebSocket connection between a robot and the bridge. A reconnect starts a new session and can resume the same Local conversation.
 

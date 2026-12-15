@@ -1,5 +1,4 @@
 import asyncio
-import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -17,6 +16,7 @@ from stackchan.tools import (
     express,
     tool_specs,
 )
+from stackchan.tools._base import tool_schema
 
 
 class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
@@ -36,13 +36,12 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         for enabled, blocked in ((Tools(gestures=False), "gesture"), (Tools(show_emotion=False), "emotion")):
             with self.subTest(blocked=blocked):
                 toolbox = Toolbox(self.device, self.search, enabled=enabled)
-                self.assertEqual(toolbox.specs(), tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=enabled))
+                self.assertEqual([tool_schema(tool) for tool in toolbox.langchain_tools()],
+                                 tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=enabled))
                 args = {"emotion": "happy", "gesture": "nod"}
                 bound = next(tool for tool in toolbox.langchain_tools() if tool.name == "express")
                 with self.assertRaisesRegex(ValidationError, blocked):
                     await bound.ainvoke(args)
-                result, _ = await toolbox.call("express", json.dumps(args))
-                self.assertIn(blocked, result["error"])
 
         toolbox = Toolbox(self.device, enabled=Tools(gestures=False, show_emotion=False))
         self.assertNotIn("express", [tool.name for tool in toolbox.langchain_tools()])
@@ -54,9 +53,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         toolbox.ctx.looked_up = True
         tool = next(tool for tool in toolbox.langchain_tools() if tool.name == "express")
 
-        empty_call, _ = await toolbox.call("express", "{}")
-        self.assertEqual(await tool.ainvoke({}), empty_call)
-        self.assertIn("error", empty_call)
+        self.assertIn("error", await tool.ainvoke({}))
         self.device.call_tool.assert_not_awaited()
         self.device.send.assert_not_awaited()
 
@@ -77,51 +74,42 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
     async def test_expression_reports_face_when_gesture_fails(self):
         toolbox = Toolbox(self.device)
         self.device.call_tool.side_effect = TimeoutError()
-        result, _ = await toolbox.call("express", '{"emotion":"sad","gesture":"nod"}')
+        tool = next(tool for tool in toolbox.langchain_tools() if tool.name == "express")
+        result = await tool.ainvoke({"emotion": "sad", "gesture": "nod"})
         self.assertEqual(result, {
             "sent": "sad", "message": "Your expression is now sad.",
             "error": "Your body did not acknowledge the requested action in time",
         })
 
-    async def test_disabled_tools_are_omitted_and_reject_calls(self):
+    def test_disabled_tools_are_omitted(self):
         enabled = Tools(search_web=False, take_photo=False, sleep=False)
         toolbox = Toolbox(self.device, self.search, enabled=enabled)
         names = [tool.name for tool in toolbox.langchain_tools()]
-        self.assertEqual(names, ["express", "turn_head", "stay_quiet"])
+        self.assertEqual(names, ["express", "turn_head", "speak", "stay_quiet"])
 
-        for name, args in (("search_web", '{"query":"hi"}'), ("take_photo", "{}"), ("sleep", "{}")):
-            result, _ = await toolbox.call(name, args)
-            self.assertIn("error", result)
-        self.search.assert_not_awaited()
-        self.device.camera.take_photo.assert_not_awaited()
-        self.assertFalse(self.device.sleep)
-
-    async def test_validation_errors_report_invalid_fields(self):
+    def test_validation_errors_report_invalid_fields(self):
         toolbox = Toolbox(self.device, self.search)
+        schemas = {tool.name: tool.get_input_schema() for tool in toolbox.langchain_tools()}
         for name, args, expected in (
-            ("turn_head", '{"yaw": 0, "pitch": 99}', "pitch"),
-            ("turn_head", '{"yaw": true, "pitch": 20}', "yaw"),
-            ("turn_head", '{"yaw": -129, "pitch": 5}', "yaw"),
-            ("express", '{"emotion": "confused", "gesture": "nod"}', "emotion"),
-            ("express", '{"emotion": "happy", "gesture": "spin"}', "gesture"),
-            ("express", '{"emotion": "keep", "gesture": "nod"}', "emotion"),
-            ("express", '{"emotion": "happy", "gesture": "none"}', "gesture"),
-            ("express", '{"emotion": null, "gesture": "nod"}', "emotion"),
-            ("express", '{"emotion": "happy", "gesture": "nod", "speed": "fast"}', "speed"),
-            ("take_photo", '{"yaw": 30}', "yaw"),
+            ("turn_head", {"yaw": 0, "pitch": 99}, "pitch"),
+            ("turn_head", {"yaw": True, "pitch": 20}, "yaw"),
+            ("turn_head", {"yaw": -129, "pitch": 5}, "yaw"),
+            ("express", {"emotion": "confused", "gesture": "nod"}, "emotion"),
+            ("express", {"emotion": "happy", "gesture": "spin"}, "gesture"),
+            ("express", {"emotion": "keep", "gesture": "nod"}, "emotion"),
+            ("express", {"emotion": "happy", "gesture": "none"}, "gesture"),
+            ("express", {"emotion": None, "gesture": "nod"}, "emotion"),
+            ("express", {"emotion": "happy", "gesture": "nod", "speed": "fast"}, "speed"),
+            ("take_photo", {"yaw": 30}, "yaw"),
         ):
-            with self.subTest(name=name, args=args):
-                result, _ = await toolbox.call(name, args)
-                self.assertIn("error", result)
-                self.assertIn(expected, result["error"])
-        self.device.rpc.assert_not_awaited()
-        self.device.call_tool.assert_not_awaited()
-        self.device.send.assert_not_awaited()
+            with self.subTest(name=name, args=args), self.assertRaisesRegex(ValidationError, expected):
+                schemas[name].model_validate(args)
 
     async def test_search_forwards_trimmed_queries_to_the_provider(self):
         toolbox = Toolbox(self.device, self.search)
+        tool = next(tool for tool in toolbox.langchain_tools() if tool.name == "search_web")
         for query in ("   ", "  " + "x" * 401 + "  "):
-            result, _ = await toolbox.call("search_web", json.dumps({"query": query}))
+            result = await tool.ainvoke({"query": query})
             self.assertEqual(result, {"answer": "Sunny.", "sources": [], "message": "You searched the web."})
             self.search.assert_awaited_with(query.strip())
 
@@ -150,12 +138,12 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
     def test_registry_settings_match_settings_model(self):
         self.assertEqual({entry.setting for entry in REGISTRY}, set(Tools.model_fields) - {"show_emotion", "gestures"})
 
-    def test_all_optional_tools_disabled_keeps_stay_quiet(self):
+    def test_all_optional_tools_disabled_keeps_turn_taking_tools(self):
         disabled = Tools(**dict.fromkeys(Tools.model_fields, False))
         toolbox = Toolbox(self.device, self.search, enabled=disabled)
-        self.assertEqual([tool.name for tool in toolbox.langchain_tools()], ["stay_quiet"])
+        self.assertEqual([tool.name for tool in toolbox.langchain_tools()], ["speak", "stay_quiet"])
         self.assertEqual([tool["name"] for tool in tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=disabled)],
-                         ["stay_quiet"])
+                         ["speak", "stay_quiet"])
 
     async def test_failed_take_photo_clears_previous_turns_photo(self):
         toolbox = Toolbox(self.device, self.search)

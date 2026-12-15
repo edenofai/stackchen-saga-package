@@ -37,11 +37,6 @@ class ToolContext:
         """Reset per-turn tool guards at the start of a new user turn."""
         self.photo_taken = False
 
-    def consume_photo(self) -> str | None:
-        """Pop the latest captured photo data URL for backends that forward it inline."""
-        photo, self.latest_photo = self.latest_photo, None
-        return photo
-
     async def speaking(self) -> None:
         """Call before playing reply audio: the answer to a lookup clears its doubtful face."""
         if self.looked_up:
@@ -62,7 +57,6 @@ class ToolEntry:
 def handle_device_errors(fn: Callable[..., Awaitable[dict]]) -> Callable[..., Awaitable[dict]]:
     """Translate expected device timeouts and malformed responses into structured error dicts.
 
-    Both Local (LangChain ToolNode) and Realtime (Toolbox.call) get identical error payloads, while
     asyncio.CancelledError propagates so aborts still unwind cleanly.
     """
     @functools.wraps(fn)
@@ -79,7 +73,7 @@ def handle_device_errors(fn: Callable[..., Awaitable[dict]]) -> Callable[..., Aw
 
 
 def tool_schema(t: BaseTool) -> dict:
-    """Export a LangChain tool to the OpenAI function schema shape expected by Realtime and Admin preview."""
+    """Export a LangChain tool in the OpenAI function schema shape for the Admin preview."""
     spec = convert_to_openai_function(t)
     params = dict(spec.get("parameters", {"type": "object", "properties": {}}))
     params.setdefault("properties", {})

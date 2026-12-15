@@ -11,20 +11,18 @@ from .settings import Conflict, Invalid, etag, write_atomic
 class Prompt:
     name: str  # also its path in the prompts folder, without .md
     title: str
-    used_by: tuple[str, ...]  # "local", "realtime"
     description: str
     placeholders: tuple[str, ...] = ()  # filled in with str.format, so other braces must be doubled
     takes_effect: str = "from the next conversation"  # when the bridge next reads it, as /admin says after a save
 
 
-BOTH, LOCAL = ("local", "realtime"), ("local",)
 REGISTRY = {prompt.name: prompt for prompt in [
-    Prompt("personality", "Personality", BOTH,
-           "Who StackChan is and how it behaves. It opens the system prompt in both modes."),
-    Prompt("local/memory-summary", "Memory summary", LOCAL,
+    Prompt("personality", "Personality",
+           "Who StackChan is and how it behaves. This text opens the system prompt."),
+    Prompt("local/memory-summary", "Memory summary",
            "Rewrites older turns as a summary once a conversation grows long. {messages} is replaced by the "
            "turns to summarize.", ("messages",)),
-    Prompt("system/low-battery", "Low battery", BOTH,
+    Prompt("system/low-battery", "Low battery",
            "The spoken complaint when StackChan needs charging. Gets the battery percentage and previous line.",
            takes_effect="for the next reminder"),
 ]}
@@ -37,10 +35,6 @@ class PromptError(Exception):
 def local_time(when):
     period = "AM" if when.hour < 12 else "PM"
     return f"{when.date()} {when.hour % 12 or 12}:{when.minute:02d}{period}"
-
-
-def with_local_time(instructions, when):
-    return f"{instructions}\n\nThe current local date and time is {local_time(when)}."
 
 
 def stamped(text, when):

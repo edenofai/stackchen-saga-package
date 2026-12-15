@@ -2,11 +2,11 @@
 
 ![StackChan, The Local Agent Saga. A smiling robot towers over a keycap city at sunset.](docs/banners/pocket-kaiju-hero.webp)
 
-**StackChan Saga** brings "Adam" to the M5Stack StackChan running 1.6.2. The package includes custom firmware, a local or Realtime AI bridge for **AI.AGENT**, and a web admin console.
+**StackChan Saga** brings "Adam" to the M5Stack StackChan running 1.6.2. The package includes custom firmware, a local AI bridge for **AI.AGENT**, and a web admin console.
 
-The bridge runs Qwen3-ASR, Kokoro TTS, speaker recognition, and SQLite memory locally alongside any OpenAI-compatible model server such as LM Studio, Ollama, or oMLX — or pass `--realtime` to stream the conversation directly through OpenAI Realtime.
+The bridge runs Qwen3-ASR, Kokoro TTS, speaker recognition, and SQLite memory locally alongside an OpenAI-compatible model server such as LM Studio, Ollama, or oMLX.
 
-[Meet Adam](#the-stackchan-saga) · [Power up](#chapter-1-power-up) · [Choose a voice](#chapter-2-choose-a-voice) · [Connect the robot](#chapter-3-make-contact) · [Try a scene](#chapter-4-try-a-scene) · [Tune Adam](#chapter-5-tune-adam) · [For contributors](#for-contributors)
+[Meet Adam](#the-stackchan-saga) · [Power up](#chapter-1-power-up) · [Start the bridge](#chapter-2-start-the-bridge) · [Connect the robot](#chapter-3-make-contact) · [Try a scene](#chapter-4-try-a-scene) · [Tune Adam](#chapter-5-tune-adam) · [For contributors](#for-contributors)
 
 ## The StackChan Saga
 
@@ -16,10 +16,10 @@ The firmware handles Adam’s face and movements. The bridge on your computer ha
 
 ### The bridge
 
-- **Local on Apple Silicon, or OpenAI Realtime.** Runs Qwen3-ASR, Kokoro TTS (with per-language voices across six languages), and any OpenAI-compatible servers.
-- **Speaker recognition and people memory.** In Local mode, the bridge uses ECAPA-TDNN voiceprints to help Adam recognize who’s speaking and recall the notes you keep about them. He records samples through the robot’s microphone, and the bridge saves only the voiceprints.
-- **Persistent conversation memory.** Local mode saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
-- **Vision, web search, and robot tools.** Both modes share toggleable tools for on-demand in-memory camera photos, live web search, head turns, gestures, and sleep, which says goodbye, re-centers the head, and closes the session.
+- **Local on Apple Silicon.** Runs Qwen3-ASR and Kokoro TTS with voices for six languages and connects to an OpenAI-compatible model server.
+- **Speaker recognition and people memory.** The bridge uses ECAPA-TDNN voiceprints to help Adam recognize who’s speaking and recall the notes you keep about them. He records samples through the robot’s microphone, and the bridge saves only the voiceprints.
+- **Persistent conversation memory.** The bridge saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
+- **Vision, web search, and robot tools.** Enable or disable tools for on-demand in-memory camera photos, live web search, head turns, gestures, and sleep. The sleep tool says goodbye, re-centers the head, and closes the session.
 - **Built-in web admin console.** Open `/admin` to monitor robot connection, battery, Wi-Fi, and live logs; edit prompts and inspect the assembled system prompt and tools; manage people and record voices; and tune servers, models, voices, speech bubbles, and tools live.
 
 ### The firmware
@@ -30,7 +30,7 @@ The first Saga firmware release introduced these features.
 
 - **Faster, smoother movement.** Head motion steps up from a 120 ms loop to a steady 20 ms clock, plus a gentle nod for “yes” and a graceful head shake for “absolutely not.”
 - **A new amber expression set.** Honey-amber eyes and animated lids let Adam grin, sulk, blink, and look away while he thinks.
-- **Phonetic lip-sync.** In Local mode, Kokoro phoneme timing drives the mouth shapes on the screen. Ask Adam to say “banana” and watch his mouth form the word.
+- **Phonetic lip-sync.** Kokoro phoneme timing drives the mouth shapes on the screen. Ask Adam to say “banana” and watch his mouth form the word.
 - **Steady speech while moving.** Audio stays ahead of motion and display work, so he can look around mid-joke and still land the punchline.
 - **Low-battery attitude.** At 20%, 10%, and 5%, Adam pulls a sad face and asks for the charger with a frankly unnecessary remark.
 - **Voice wake-up and steadier photos.** The bridge can give a spoken greeting on voice wake. The camera waits for head movement to settle before taking a photo.
@@ -63,11 +63,7 @@ cp .env.example .env
 
 Generate a shared token with `openssl rand -hex 24` and paste it as `STACKCHAN_TOKEN` in `.env`. The same token goes in the robot’s connection URL. [Example environment file](.env.example)
 
-### Chapter 2. Choose a voice
-
-Run one bridge at a time. Stop the running bridge before switching modes.
-
-#### Local (default)
+### Chapter 2. Start the bridge
 
 Qwen3-ASR transcribes what Adam hears, an OpenAI-compatible server handles reasoning and vision, Kokoro voices his replies, and ECAPA-TDNN recognizes enrolled voices. Run the model server on your Mac (such as LM Studio, Ollama, or oMLX) to keep audio, photos, and reasoning local.
 
@@ -82,14 +78,6 @@ Open **Settings → Local agent** in the [console](#chapter-5-tune-adam) to poin
 - **Base URL & Model:** Start your server and enter its OpenAI-compatible `/v1` address — for example, `http://127.0.0.1:1234/v1` for LM Studio (from its **Developer** tab) or `http://127.0.0.1:11434/v1` for Ollama. **Model** lists what the server exposes; pick one with tool use, plus vision for camera questions. If the server needs an API key, set `LLM_API_KEY` in `.env`. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
 - **Reasoning:** Controls how much the model thinks before replying. `low` (default) reliably triggers tools like nodding for about 2 s extra per reply; `none` is fastest but often only says it nodded; choose `not supported` if the server or model rejects `reasoning_effort`.
 - **Web search:** Uses DuckDuckGo out of the box (no API key needed). Set `TAVILY_API_KEY` in `.env` to enable Tavily.
-
-#### OpenAI Realtime
-
-Pass `--realtime` to stream audio and requested photos to `gpt-realtime-2.1` (with OpenAI Responses web search). Set `OPENAI_API_KEY` in `.env` first. **Settings → OpenAI Realtime** lets you switch between `gpt-realtime-2.1`, `gpt-realtime-2.1-mini`, and `gpt-realtime-2`. [OpenAI model docs](https://developers.openai.com/api/docs/models/gpt-realtime-2.1)
-
-```sh
-uv run --locked --env-file .env stackchan --realtime
-```
 
 ### Chapter 3. Make contact
 
@@ -121,10 +109,10 @@ While Adam is listening, he stays quiet when you speak to someone else. Say “A
 | “What’s the weather in New York?” | He asks for a moment, checks the web, and names a source. |
 | “Good night, Adam.” | He says goodbye, faces forward, and closes the session. Two minutes of silence also ends the session. |
 
-- **Voice by language.** In Local mode, choose which Kokoro voice Adam uses for each language under **Settings → Voice by language**. [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
+- **Voice by language.** Choose which Kokoro voice Adam uses for each language under **Settings → Voice by language**. [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
 - **Low-battery reminders.** While Adam is awake in **AI.AGENT**, he pulls a sad face at **20%, 10%, and 5%**, and the bridge voices a fresh complaint about the charge level. If he wakes at 8%, he warns once at 8% and saves the last warning for 5%. Plugging in resets the warnings. He waits for a gap in conversation and can speak with the mic closed. With the bridge offline, he still shows the sad face and sleeps on schedule. Edit **Low battery** on the console’s **Prompts** page to change the delivery.
-- **Conversation memory.** In Local mode, `memory.sqlite` stores conversation history per robot. Reconnect within five minutes to resume the conversation; after five minutes disconnected, the bridge starts a fresh one while keeping earlier history in SQLite.
-- **Speaker recognition.** Add people and record their voices on the console’s **Memory** page. In Local mode, speech reaches the model as `Heard from Jeffrey: …` on a clear match, `Heard from someone who sounds like Jeffrey: …` on a likely match, and `Heard: …` otherwise (including replies too short to judge). Recognition is a convenience, not a lock: a recording of someone’s voice passes. `people.sqlite` keeps each person’s name, notes, and voiceprint, and never the audio.
+- **Conversation memory.** `memory.sqlite` stores conversation history per robot. Reconnect within five minutes to resume the conversation. After five minutes disconnected, the bridge starts a fresh one while keeping earlier history in SQLite.
+- **Speaker recognition.** Add people and record their voices on the console’s **Memory** page. Speech reaches the model as `Heard from Jeffrey: …` on a clear match, `Heard from someone who sounds like Jeffrey: …` on a likely match, and `Heard: …` otherwise (including replies too short to judge). A recording of someone’s voice can also match. The bridge stores each person’s name, notes, and voiceprint in `people.sqlite` and discards the audio.
 
 ### Chapter 5. Tune Adam
 
@@ -134,11 +122,11 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 
   ![StackChan Home showing example robot status, bridge configuration, and log entries.](docs/screenshots/console-home.webp)
 
-- **Prompts** edits **Personality** and **Low battery** for both modes and **Memory summary** for Local mode. The default personality names the robot Adam. You can also edit the Markdown files in `prompts/` directly. Low-battery edits apply to the next reminder. Other edits apply from the next conversation. Under **Review**, select **Full system prompt** to inspect the read-only **System Prompt and Tools** preview for **Local** or **Realtime**, with or without web search. Tool instructions live in code. The bridge validates prompt files at startup and keeps the last valid text if a live edit breaks one. [Default personality prompt](prompts/personality.md)
+- **Prompts** edits **Personality**, **Low battery**, and **Memory summary**. The default personality names the robot Adam. You can also edit the Markdown files in `prompts/` directly. Low-battery edits apply to the next reminder. Other edits apply from the next conversation. Under **Review**, select **Full system prompt** to inspect the read-only **System Prompt and Tools** preview with or without web search. Tool instructions live in code. The bridge validates prompt files at startup and keeps the last valid text if a live edit breaks one. [Default personality prompt](prompts/personality.md)
 
   ![StackChan console with the Personality editor open and the Full system prompt option under Review.](docs/screenshots/console-prompts.webp)
 
-- **Memory** lists the people Adam knows. Local mode adds each person’s name and notes to the system prompt from the next conversation. Wake Adam, wait for his greeting, then press **Record** for each of the five sentences and read it aloud in any language. He stays quiet while his microphone records. Each sample stops when you pause and shows how many seconds of speech it captured. You can retry or skip a sentence that fails. The first new sample replaces the old voiceprint when you record again. In Realtime mode, you can edit people’s names and notes. Voice recording and recognition are available in Local mode.
+- **Memory** lists the people Adam knows. The bridge adds each person’s name and notes to the system prompt from the next conversation. Wake Adam, wait for his greeting, then press **Record** for each of the five sentences and read it aloud in any language. He stays quiet while his microphone records. Each sample stops when you pause and shows how many seconds of speech it captured. You can retry or skip a sentence that fails. The first new sample replaces the old voiceprint when you record again.
 
 - **Settings** edits `settings.json`: the server address, Local model server URL, models, per-language voices, reasoning effort, **Web search** (DuckDuckGo by default; Tavily requires `TAVILY_API_KEY` in `.env` and is disabled without it), **Show speech bubble** under **Local speech** (off by default), and individual **Tools** toggles. Robot timings and head limits stay in code. Saved settings apply from the next conversation; server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
 
@@ -156,7 +144,7 @@ Open **AI.AGENT** and wait for `Activation done` and `MultiNet speech gate enabl
 
 ## For contributors
 
-The bridge connects M5Stack StackChan robots to the Local and Realtime backends. Both share the same device tools and `stay_quiet()`, which keeps the robot silent when speech is meant for someone else. Local offers `speak()` and Realtime speaks natively. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [People](src/stackchan/memory.py) · [Console](src/stackchan/admin/) · [Firmware build notes](firmware/BUILD.md)
+The bridge connects M5Stack StackChan robots to the local voice pipeline. The model can use `speak()` to voice a specific line and `stay_quiet()` when speech is meant for someone else. [Bridge](src/stackchan/server.py) · [Voice pipeline](src/stackchan/local/) · [Device tools](src/stackchan/tools/) · [People](src/stackchan/memory.py) · [Console](src/stackchan/admin/) · [Firmware build notes](firmware/BUILD.md)
 
 Run the bridge tests on an Apple Silicon Mac without a robot, models, or API credits:
 

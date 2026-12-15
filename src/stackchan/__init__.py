@@ -1,4 +1,4 @@
-"""StackChan voice agent: a XiaoZhi server backed by a fully local pipeline or OpenAI Realtime."""
+"""StackChan voice agent with local speech and a XiaoZhi server."""
 
 import argparse
 import logging
@@ -6,25 +6,11 @@ import os
 import sys
 
 
-def backend_for(args, parser, settings, prompts, people):
-    if args.realtime:
-        from .realtime import Realtime
-        key = os.environ.get("OPENAI_API_KEY")
-        if not key:
-            parser.error("Set OPENAI_API_KEY to use --realtime, or run without it for local mode. See README.md.")
-        return Realtime(key, prompts)
-
-    from .local import Local, Speech
-    return Local(Speech(settings.path("models")), prompts, settings.path("memory"), people)
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="Run the StackChan voice agent server. Settings are in settings.json and prompts in prompts/; "
                     "edit both at http://<this Mac>:<port>/admin.")
-    parser.add_argument("--realtime", action="store_true",
-                        help="stream audio through OpenAI Realtime (needs OPENAI_API_KEY) instead of running locally")
-    args = parser.parse_args()
+    parser.parse_args()
 
     token = os.environ.get("STACKCHAN_TOKEN")
     if not token:
@@ -54,8 +40,11 @@ def main():
         prompts = Prompts(settings.path("prompts"))
     except PromptError as exc:
         parser.error(str(exc))
+
+    from .local import Local, Speech
+
     people = People(settings.path("people"))
-    backend = backend_for(args, parser, settings, prompts, people)
+    backend = Local(Speech(settings.path("models")), prompts, settings.path("memory"), people)
     console = row("Console", f"http://127.0.0.1:{settings.server.port}/admin")
     web.run_app(make_app(token, backend, Admin(prompts, people, log=log)), host=settings.server.host,
                 port=settings.server.port, access_log=None,

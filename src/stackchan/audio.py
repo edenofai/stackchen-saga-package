@@ -6,7 +6,7 @@ import subprocess
 import opuslib_next as opus
 
 
-RATE = 24000  # speaker rate; OpenAI Realtime PCM and Kokoro both produce 24 kHz
+RATE = 24000  # Kokoro's output rate and the robot's speaker rate
 # The device decodes whatever frame length the server's hello announces. It keeps two decoded
 # frames ready for the speaker, so 120 ms frames give it 240 ms of cushion when its decoder
 # (a low-priority task) is starved by the face animation, and half as many packets to receive.

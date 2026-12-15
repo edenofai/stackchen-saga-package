@@ -1,22 +1,17 @@
 import asyncio
-import base64
 import json
 import unittest
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest import mock
 
 import httpx
-from aiohttp import WSMessage, WSMsgType
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from stackchan.audio import FRAME_BYTES
 from stackchan.device import Device
-from stackchan.local.backend import Conversation as LocalConversation
+from stackchan.local.backend import Conversation
 from stackchan.local.vad import FRAME_BYTES as VAD_FRAME
-from stackchan.realtime import Conversation as RealtimeConversation
-from stackchan.tools import NATIVE_GESTURES, Toolbox
+from stackchan.tools import NATIVE_GESTURES
 from support import make_people, make_prompts
 from test_local import FakeSpeech, call, sse, unstamped
 
@@ -43,7 +38,7 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
             chat = ChatOpenAI(model="test-model", api_key="test-key", http_async_client=client)
             backend = SimpleNamespace(prompts=make_prompts(self), memory=memory, speech=speech, people=people,
                                       current_search=lambda: search)
-            conversation = LocalConversation(backend, device, "test-robot", chat)
+            conversation = Conversation(backend, device, "test-robot", chat)
             for _ in transcripts:
                 await conversation.answer(bytes(VAD_FRAME), asyncio.get_running_loop().time())
             history = (await conversation.agent().aget_state(conversation.config)).values["messages"]
@@ -135,193 +130,3 @@ class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
                    for message in turns.requests[1]["messages"] if message["role"] == "tool"}
         self.assertIn("Rain.", results["call-search_web"])
         self.assertEqual(turns.spoken, [("Let me check.", "english"), ("Rain in Shanghai.", "english")])
-
-
-class RealtimeTestCase(unittest.IsolatedAsyncioTestCase):
-    async def send(self, kind, **fields):
-        """Feed one Realtime API event to the conversation."""
-        event = json.dumps({"type": kind, **fields})
-        self.api.__aiter__.return_value = [WSMessage(WSMsgType.TEXT, event, None)]
-        await self.conversation.read_api()
-
-
-class RealtimeTurnTest(RealtimeTestCase):
-    async def asyncSetUp(self):
-        self.api = mock.MagicMock(send_json=mock.AsyncMock())
-        self.wire = mock.MagicMock(closed=False, send_json=mock.AsyncMock(), send_bytes=mock.AsyncMock())
-        self.device = Device(self.wire, {"version": 3}, "http://bridge/vision")
-        self.toolbox = Toolbox(self.device)
-        self.toolbox.call = mock.AsyncMock(wraps=self.toolbox.call)
-        self.conversation = RealtimeConversation(self.device, self.api, self.toolbox, "marin", "Test persona.")
-
-    async def start_response(self, item, response_id):
-        await self.send("input_audio_buffer.committed", item_id=item)
-        request = self.api.send_json.await_args.args[0]
-        self.assertEqual(request["type"], "response.create")
-        self.assertEqual(request["response"]["input"][-1], {"type": "item_reference", "id": item})
-        self.assertNotIn("output_modalities", request["response"])  # use the session's native audio
-        await self.send("response.created", response={"id": response_id})
-
-    async def send_done(self, response_id, *output, status="completed"):
-        await self.send("response.done", response={"id": response_id, "status": status, "output": list(output)})
-
-    async def audio(self, response_id, item_id):
-        await self.send("response.output_audio.delta", response_id=response_id, item_id=item_id,
-                        delta=base64.b64encode(bytes(FRAME_BYTES)).decode())
-
-    async def test_overheard_speech_stays_silent_then_stackchan_answers(self):
-        await self.start_response("overheard", "ignored")
-        await self.audio("ignored", "ignored-audio")
-        self.assertTrue(self.conversation.audio.empty())
-        await self.send_done("ignored",
-                             {"id": "ignored-audio", "type": "message", "role": "assistant"},
-                             {"id": "quiet", "type": "function_call", "name": "stay_quiet", "arguments": "{}"})
-        after_request = [event.args[0] for event in self.api.send_json.await_args_list[1:]]
-        self.assertEqual(after_request, [{"type": "conversation.item.delete", "item_id": item}
-                                         for item in ("overheard", "ignored-audio", "quiet")])
-        self.wire.send_json.assert_not_awaited()
-        self.wire.send_bytes.assert_not_awaited()
-        self.toolbox.call.assert_not_awaited()
-
-        await self.start_response("directed", "answer")
-        self.assertEqual(self.api.send_json.await_args.args[0]["response"]["input"],
-                         [{"type": "item_reference", "id": "directed"}])
-        await self.audio("answer", "reply")
-        await self.send_done("answer", {"id": "reply", "type": "message", "role": "assistant"})
-
-        stopped = asyncio.Event()
-
-        async def send(event):
-            if event["state"] == "stop":
-                stopped.set()
-
-        self.wire.send_json.side_effect = send
-        player = asyncio.create_task(self.conversation.play())
-        try:
-            await asyncio.wait_for(stopped.wait(), 2)
-        finally:
-            player.cancel()
-            await asyncio.gather(player, return_exceptions=True)
-        self.wire.send_bytes.assert_awaited_once()
-        self.assertEqual([event.args[0]["state"] for event in self.wire.send_json.await_args_list], ["start", "stop"])
-        await self.send("input_audio_buffer.committed", item_id="follow-up")
-        followup = self.api.send_json.await_args.args[0]["response"]
-        self.assertEqual([item["id"] for item in followup["input"]], ["directed", "reply", "follow-up"])
-
-    async def test_incomplete_response_cannot_release_audio_or_tools(self):
-        await self.start_response("input", "incomplete")
-        await self.audio("incomplete", "partial-audio")
-        await self.send_done("incomplete",
-                             {"id": "partial-audio", "type": "message", "role": "assistant"},
-                             {"id": "gesture", "type": "function_call", "name": "express",
-                              "arguments": '{"gesture":"nod"}'}, status="incomplete")
-        self.assertEqual(self.conversation.audio.get_nowait(), (None, b""))
-        self.assertTrue(self.conversation.audio.empty())
-        self.assertFalse(self.device.turn_busy())
-        self.toolbox.call.assert_not_awaited()
-
-    async def test_pending_audio_is_excluded_from_a_tool_followup(self):
-        self.toolbox.ctx.search = mock.AsyncMock(return_value={"answer": "Sunny."})
-        await self.start_response("directed", "answer")
-        self.api.send_json.reset_mock()
-
-        await self.send("input_audio_buffer.committed", item_id="overheard")
-        self.api.send_json.assert_not_awaited()
-        call = {"type": "function_call", "id": "lookup", "call_id": "call-1",
-                "name": "search_web", "arguments": '{"query":"What is the weather?"}'}
-        await self.send_done("answer", call)
-        self.toolbox.call.assert_awaited_once_with("search_web", call["arguments"])
-        result = self.api.send_json.await_args_list[0].args[0]["item"]
-        self.assertEqual((result["type"], result["call_id"]), ("function_call_output", "call-1"))
-        followup = self.api.send_json.await_args.args[0]
-        self.assertEqual(followup["type"], "response.create")
-        self.assertEqual([item["id"] for item in followup["response"]["input"]],
-                         ["directed", "lookup", result["id"]])
-        await self.send("response.created", response={"id": "follow-up"})
-        await self.send_done("follow-up")
-        next_turn = self.api.send_json.await_args.args[0]["response"]
-        self.assertEqual(next_turn["input"][-1]["id"], "overheard")
-
-    async def test_expression_without_speech_gets_a_followup(self):
-        await self.start_response("greeting", "face")
-        await self.send_done("face", {"type": "function_call", "id": "face-call", "call_id": "face-result",
-                                      "name": "express", "arguments": '{"emotion":"happy"}'})
-        result = self.api.send_json.await_args_list[-2].args[0]["item"]  # the expression's result, then the request
-        followup = self.api.send_json.await_args.args[0]
-        self.assertEqual(followup["type"], "response.create")
-        self.assertEqual([item["id"] for item in followup["response"]["input"]],
-                         ["greeting", "face-call", result["id"]])
-
-
-class RealtimeTurnTimingTest(RealtimeTestCase):
-    async def asyncSetUp(self):
-        self.api = mock.MagicMock(send_json=mock.AsyncMock())
-        self.device = Device(None, {"version": 3}, "http://bridge/vision")
-        self.device.local_now = mock.Mock(return_value=datetime(2026, 12, 9, 16, tzinfo=timezone.utc))
-        self.conversation = RealtimeConversation(self.device, self.api, mock.Mock(), "marin", "Persona.")
-
-    def reply_request(self, *items):
-        return {"type": "response.create", "response": {
-            "instructions": "Persona.\n\nThe current local date and time is 2026-12-09 4:00PM.",
-            "input": [{"type": "item_reference", "id": item} for item in items],
-        }}
-
-    async def test_wake_word_is_answered_as_the_first_line(self):
-        async def woken():
-            yield "wake", "Hi, Stack Chan"
-
-        self.device.events = woken
-        self.device.send = mock.AsyncMock()
-        await self.conversation.read_device()
-        wake_id = self.api.send_json.await_args_list[0].args[0]["item"]["id"]
-        self.assertEqual(self.api.send_json.await_args_list, [
-            mock.call({"type": "conversation.item.create", "item": {
-                "id": wake_id, "type": "message", "role": "user",
-                "content": [{"type": "input_text", "text": "Hi, Stack Chan"}]}}),
-            mock.call(self.reply_request(wake_id))])
-        self.device.send.assert_not_awaited()
-        self.assertTrue(self.device.turn_busy())
-
-    async def test_interrupt_before_response_is_created(self):
-        await self.send("input_audio_buffer.committed", item_id="old-input")
-        self.api.send_json.assert_awaited_once_with(self.reply_request("old-input"))
-        await self.conversation.interrupt()
-        await self.send("response.created", response={"id": "old"})
-        self.api.send_json.assert_awaited_with({"type": "response.cancel", "response_id": "old"})
-        await self.send("response.output_audio.delta", response_id="old", item_id="audio", delta="AAAA")
-        await self.send("response.done", response={"id": "old", "status": "cancelled", "output": []})
-        self.assertTrue(self.conversation.audio.empty())
-        self.assertFalse(self.device.turn_busy())
-        self.device.local_now.return_value = self.device.local_now.return_value.replace(minute=1)
-        await self.send("input_audio_buffer.committed", item_id="new-input")
-        self.assertTrue(self.api.send_json.await_args.args[0]["response"]["instructions"].endswith("4:01PM."))
-        await self.send("response.created", response={"id": "next"})
-        await self.send("response.output_audio.delta", response_id="next", item_id="new-audio", delta="AAAA")
-        self.assertTrue(self.conversation.audio.empty())
-        await self.send("response.done", response={"id": "next", "status": "completed", "output": []})
-        self.assertEqual(self.conversation.audio.get_nowait(), ("new-audio", bytes(3)))
-
-    async def test_old_response_cannot_release_a_new_turn(self):
-        accepted = []
-        for committed_first in (True, False):
-            item = f"input-{len(accepted)}"
-            accepted.append(item)
-            self.api.send_json.reset_mock()
-            await self.send("response.created", response={"id": "old"})
-            await self.send("input_audio_buffer.speech_started")
-            if committed_first:
-                await self.send("input_audio_buffer.committed", item_id=item)
-            old = {"id": "old", "status": "completed", "output": []}
-            await self.send("response.done", response=old)
-            self.conversation.audio.get_nowait()  # the old reply's stop has reached the player
-            self.assertTrue(self.device.turn_busy())
-            if not committed_first:
-                self.api.send_json.assert_not_awaited()
-                await self.send("input_audio_buffer.committed", item_id=item)
-            self.api.send_json.assert_awaited_once_with(self.reply_request(*accepted))
-            await self.send("response.created", response={"id": "new"})
-            await self.send("response.done", response=old)
-            self.assertTrue(self.device.turn_busy())
-            await self.send("response.done", response={"id": "new", "status": "completed", "output": []})
-            self.conversation.audio.get_nowait()
-            self.assertFalse(self.device.turn_busy())

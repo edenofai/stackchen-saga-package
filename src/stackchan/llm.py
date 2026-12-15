@@ -7,7 +7,7 @@ import os
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
 
-# Keyless servers ignore it. Not OPENAI_API_KEY, which belongs to Realtime mode and shouldn't reach another server.
+# Keyless servers ignore this placeholder.
 KEY = os.environ.get("LLM_API_KEY") or "none"
 TIMEOUT = 3  # seconds to wait for the model list
 

@@ -128,37 +128,35 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.api("PUT", "/admin/api/prompts/tools/show_emotion", {"text": "x"}, '"x"'))[0], 404)
         self.assertEqual((await self.api("PUT", path, {"words": "x"}, etag))[0], 400)
 
-    async def test_preview_matches_each_backend(self):
+    async def test_preview_lists_local_tools_and_allows_search_override(self):
+        path = "/admin/api/preview"
         with mock.patch.dict(os.environ, {"TAVILY_API_KEY": ""}):
-            status, local, _ = await self.api("GET", "/admin/api/preview?backend=local")
+            status, local, _ = await self.api("GET", path)
         self.assertEqual(status, 200)
+        self.assertEqual(local["backend"], "local")
         self.assertTrue(local["search"])
         self.assertEqual(local["system"], self.prompts["personality"])
         self.assertEqual([tool["name"] for tool in local["tools"]],
                          ["express", "sleep", "search_web", "turn_head", "take_photo", "speak", "stay_quiet"])
         self.assertTrue(all(tool["description"].strip() for tool in local["tools"]))
-        _, local_quiet, _ = await self.api("GET", "/admin/api/preview?backend=local&search=0")
-        self.assertEqual(local_quiet["system"], local["system"])
-        self.assertNotIn("search_web", [tool["name"] for tool in local_quiet["tools"]])
-
-        _, realtime, _ = await self.api("GET", "/admin/api/preview?backend=realtime")
-        self.assertTrue(realtime["search"])
-        self.assertEqual(realtime["system"], self.prompts["personality"])
-        self.assertEqual(realtime["tools"], [tool for tool in local["tools"] if tool["name"] != "speak"])
-        _, quiet, _ = await self.api("GET", "/admin/api/preview?backend=realtime&search=0")
+        _, quiet, _ = await self.api("GET", f"{path}?backend=local&search=0")
+        self.assertFalse(quiet["search"])
+        self.assertEqual(quiet["system"], local["system"])
         self.assertNotIn("search_web", [tool["name"] for tool in quiet["tools"]])
-        self.assertEqual((await self.api("GET", "/admin/api/preview?backend=other"))[0], 400)
+        self.assertEqual((await self.api("GET", f"{path}?backend=other"))[0], 400)
 
     async def test_edit_settings(self):
         status, body, etag = await self.api("GET", "/admin/api/settings")
         self.assertEqual(status, 200)
-        self.assertNotIn("$schema", body["data"])
+        sections = {"server", "local", "speech", "tools"}
+        self.assertEqual(set(body["data"]), sections)
+        self.assertEqual(set(body["schema"]["properties"]), sections | {"$schema"})
         self.assertEqual(body["schema"]["title"], "StackChan settings")
         self.assertFalse(body["restart_needed"])
         data = body["data"]
 
         data["server"]["port"] = 12801
-        data["realtime"]["voice"] = "cedar"
+        data["local"]["reasoning"] = "medium"
         data["speech"].update(asr="mlx-community/Qwen3-ASR-test", tts="mlx-community/Kokoro-test")
         data["speech"]["voices"]["english"] = "af_heart"
         data["speech"]["voices"]["french"] = "af_bella"
@@ -171,9 +169,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, body["etag"]), (200, new_etag))
         saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
         self.assertEqual(saved["$schema"], "./settings.schema.json")
-        self.assertEqual((saved["server"]["port"], saved["realtime"]["voice"]), (12801, "cedar"))
-        # The voices apply from their next use; the port and the speech models wait for a restart.
-        self.assertEqual((self.running.realtime.voice, self.running.speech.voices.english), ("cedar", "af_heart"))
+        self.assertEqual((saved["server"]["port"], saved["local"]["reasoning"]), (12801, "medium"))
+        # Reasoning and voices apply on their next use. The port and speech models wait for a restart.
+        self.assertEqual((self.running.local.reasoning, self.running.speech.voices.english), ("medium", "af_heart"))
         self.assertEqual((self.running.server.port, self.running.speech.asr, self.running.speech.tts),
                          (settings.server.port, settings.speech.asr, settings.speech.tts))
         _, body, _ = await self.api("GET", "/admin/api/settings")
@@ -210,7 +208,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         _, after, tag = await self.api("GET", path)
         self.assertFalse(after["restart_needed"])
 
-        status, preview, _ = await self.api("GET", "/admin/api/preview?backend=local")
+        status, preview, _ = await self.api("GET", "/admin/api/preview")
         self.assertEqual(status, 200)
         self.assertEqual([tool["name"] for tool in preview["tools"]],
                          ["express", "sleep", "search_web", "turn_head", "speak", "stay_quiet"])
@@ -220,9 +218,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
 
         after["data"]["tools"].update(gestures=True, show_emotion=False, look=False)
         self.assertEqual((await self.api("PUT", path, {"data": after["data"]}, tag))[0], 200)
-        _, preview, _ = await self.api("GET", "/admin/api/preview?backend=realtime")
+        _, preview, _ = await self.api("GET", "/admin/api/preview")
         self.assertEqual([tool["name"] for tool in preview["tools"]],
-                         ["express", "sleep", "search_web", "stay_quiet"])
+                         ["express", "sleep", "search_web", "speak", "stay_quiet"])
         expression = preview["tools"][0]["parameters"]["properties"]
         self.assertEqual(set(expression), {"gesture"})
         self.assertEqual(expression["gesture"]["enum"], ["nod", "shake_head"])

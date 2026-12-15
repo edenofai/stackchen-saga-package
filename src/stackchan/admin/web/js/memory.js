@@ -1,5 +1,4 @@
-// Memory: the people StackChan knows. In Local mode the bridge tells the model whose voice it heard and gives it their
-// notes; this page adds and edits people, and voice.js records their voices through the robot.
+// Manage the people StackChan knows. The bridge tells the model whose voice it heard and gives it their notes.
 import { api, failed, get } from "./api.js";
 import { app, h, notice, pageHead, plural, put, showing, toast } from "./ui.js";
 import * as voice from "./voice.js";
@@ -7,7 +6,7 @@ import * as voice from "./voice.js";
 const API = "/admin/api/memory";
 
 let people = [];
-let recording = false;               // false on a Realtime bridge, which can't record or recognise voices
+let recording = false;
 let editing = null;                  // the open form: "new", the id of the person being edited, or null
 let draft = { name: "", notes: "" }; // the form as typed, so it survives a redraw
 let formError = null;                // why the bridge turned the form down
@@ -31,10 +30,9 @@ const peopleCount = (count) => (count === 1 ? "1 person" : `${count} people`);
 
 export function render() {
   put(app,
-    pageHead("Memory", "The people StackChan knows, whose voices it recognises and whose notes it reads in Local mode."),
+    pageHead("Memory", "Manage the people StackChan recognises and the notes it reads when a conversation starts."),
     h("div", { class: "memory" },
-      recording ? null : notice("info", "Voices are recorded and recognised in Local mode. This bridge is running "
-        + "Realtime, so you can edit people here but not record their voices.", { alert: false }),
+      recording ? null : notice("info", "Voice recording is unavailable on this bridge.", { alert: false }),
       h("section", { class: "card people-card" },
         h("div", { class: "people-head" },
           h("div", { class: "people-title" },

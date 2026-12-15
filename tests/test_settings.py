@@ -6,8 +6,8 @@ import unittest
 
 from stackchan import settings as config
 from stackchan.prompts import REGISTRY, PromptError, Prompts, check
-from stackchan.settings import (ASR_MODELS, REALTIME_MODELS, REALTIME_VOICES, TTS_MODELS, Conflict, Invalid,
-                                SettingsError, SettingsFile, etag, kokoro, load, schema, settings)
+from stackchan.settings import (ASR_MODELS, TTS_MODELS, Conflict, Invalid, SettingsError, SettingsFile, etag, kokoro,
+                                load, schema, settings)
 from support import ROOT, copy_settings, make_prompts, temp_folder
 
 
@@ -19,6 +19,7 @@ class SettingsTest(unittest.TestCase):
     def test_schema_file_is_current(self):
         """Regenerate with: uv run python -m stackchan.settings"""
         self.assertEqual(json.loads((ROOT / "settings.schema.json").read_text(encoding="utf-8")), schema())
+        self.assertNotIn("realtime", schema()["properties"])
 
     def test_shipped_file_is_canonical(self):
         """The admin page rewrites settings.json in this form, so its saves leave no unrelated diff."""
@@ -36,14 +37,33 @@ class SettingsTest(unittest.TestCase):
 
     def test_dropdowns_offer_the_shipped_values(self):
         """The console preselects each shipped value from its list, not as an unlisted extra."""
-        self.assertIn(settings.realtime.model, REALTIME_MODELS)
-        self.assertIn(settings.realtime.voice, REALTIME_VOICES)
         self.assertIn(settings.speech.asr, ASR_MODELS)
         self.assertIn(settings.speech.tts, TTS_MODELS)
         for language, voice in settings.speech.voices:
             self.assertIn(voice, kokoro(language))
             for option in kokoro(language):  # and validation accepts every voice the dropdown offers
                 config.Voices.model_validate({**settings.speech.voices.model_dump(), language: option})
+
+    def test_older_file_drops_retired_backend_on_save(self):
+        file = copy_settings(self)
+        expected = json.loads(file.read_text(encoding="utf-8"))
+        expected["local"]["model"] = "preferred-model"
+        old_data = {**expected, "realtime": {"model": "old-model", "voice": "old-voice"}}
+        old_text = json.dumps(old_data)
+        file.write_text(old_text, encoding="utf-8")
+
+        self.assertEqual(load(file).local.model, "preferred-model")
+        store = SettingsFile(file)
+        data, tag = store.read()
+        self.assertNotIn("realtime", data)
+        self.assertEqual(data["local"], expected["local"])
+        self.assertEqual(file.read_text(encoding="utf-8"), old_text)
+        with self.assertRaisesRegex(Invalid, "realtime: Extra inputs are not permitted"):
+            store.save(old_data, tag)
+
+        data["tools"]["sleep"] = expected["tools"]["sleep"] = False
+        store.save(data, tag)
+        self.assertEqual(json.loads(file.read_text(encoding="utf-8")), expected)
 
     def test_environment_names_the_file(self):
         file = copy_settings(self)

@@ -4,10 +4,6 @@
     "host": "0.0.0.0",
     "port": 12800
   },
-  "realtime": {
-    "model": "gpt-realtime-2.1",
-    "voice": "marin"
-  },
   "local": {
     "base_url": "http://127.0.0.1:1200/v1",
     "model": "Qwen4-35B-A3B-Uncensored-oQ4e-mtp",

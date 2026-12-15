@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 from aiohttp import FormData, WSMsgType, web
@@ -17,14 +16,13 @@ from aiohttp.test_utils import TestClient, TestServer
 from yarl import URL
 import opuslib_next as opus
 
-from stackchan import backend_for, tools, visemes
+from stackchan import tools, visemes
 from stackchan.audio import FRAME_BYTES, RATE, SAMPLES
 from stackchan.camera import CAMERA
-from stackchan.local import Local, Speech, search as local_search, speaker
+from stackchan.local import Local, search as local_search, speaker
 from stackchan.local.sentences import split
 from stackchan.local.speech import kokoro_voice
 from stackchan.local.vad import Endpointer, FRAME_BYTES as VAD_FRAME
-from stackchan.realtime import Realtime
 from stackchan.server import make_app
 from stackchan.settings import settings
 from stackchan.tools import HEAD, NATIVE_GESTURES
@@ -455,16 +453,26 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             device, vision = await self.connect([HEAD, CAMERA])
             jpeg = b"\xff\xd8\xff\xe0local-photo\xff\xd9"
+            url = URL(vision["url"])
+            self.assertEqual(url.port, self.client.server.port)
+            auth = {"Authorization": "Bearer " + vision["token"]}
+            self.assertEqual((await self.client.post(url.path, headers=auth)).status, 409)
+
+            async def upload(question, image, headers):
+                form = FormData()
+                form.add_field("question", question)
+                form.add_field("file", image, filename="camera.jpg", content_type="image/jpeg")
+                return await self.client.post(url.path, data=form, headers=headers, chunked=True)
 
             async def robot(rpc):
                 if rpc["params"]["name"] == HEAD:
                     return {"moved": True}
-                form = FormData()
-                form.add_field("question", rpc["params"]["arguments"]["question"])
-                form.add_field("file", jpeg, filename="camera.jpg", content_type="image/jpeg")
-                upload = await self.client.post(URL(vision["url"]).path, data=form,
-                                                headers={"Authorization": "Bearer " + vision["token"]})
-                self.assertEqual(upload.status, 200)
+                question = rpc["params"]["arguments"]["question"]
+                self.assertEqual((await upload(question, jpeg, {})).status, 401)
+                self.assertEqual((await upload("old capture", jpeg, auth)).status, 409)
+                self.assertEqual((await upload(question, b"invalid", auth)).status, 400)
+                self.assertEqual((await upload(question, jpeg, auth)).status, 200)
+                self.assertEqual((await upload(question, jpeg, auth)).status, 409)
                 return {"content": [{"type": "text", "text": "ok"}]}
 
             self.replies = [sse({"role": "assistant"}, call("turn_head", {"yaw": 60, "pitch": 30}),
@@ -797,22 +805,3 @@ class PartsTest(unittest.TestCase):
         vad.reset(manual=True)
         self.assertIsNone(vad.feed(bytes(VAD_FRAME * 3 + 10)))
         self.assertEqual(len(vad.flush()), VAD_FRAME * 3)
-
-    def test_cli_defaults_to_local_and_uses_realtime_with_flag(self):
-        prompts = make_prompts(self)
-        people = make_people(self)
-        parser = mock.Mock()
-        parser.error.side_effect = SystemExit(2)
-
-        with mock.patch.dict(os.environ, clear=True):
-            default_backend = backend_for(SimpleNamespace(realtime=False), parser, settings, prompts, people)
-            self.addCleanup(default_backend.speech.pool.shutdown)
-            self.assertIsInstance(default_backend, Local)
-            self.assertIsInstance(default_backend.speech, Speech)
-            with self.assertRaises(SystemExit):
-                backend_for(SimpleNamespace(realtime=True), parser, settings, prompts, people)
-            parser.error.assert_called_once()
-
-        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=True):
-            realtime_backend = backend_for(SimpleNamespace(realtime=True), parser, settings, prompts, people)
-            self.assertIsInstance(realtime_backend, Realtime)

@@ -1,14 +1,12 @@
-"""Agent tools shared by every backend, built natively on LangChain @tool and configured via settings.tools."""
+"""LangChain tools for the agent, configured via settings.tools."""
 
-import json
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
 from langchain_core.tools import BaseTool
-from pydantic import ValidationError
 
 from ..camera import CAMERA
-from ..settings import Invalid, Tools, problems
+from ..settings import Tools
 from ._base import ToolContext, ToolEntry, tool_schema
 from ._head import HEAD, NATIVE_GESTURES, HeadController
 from .camera import make_take_photo
@@ -49,7 +47,7 @@ def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str],
 
 
 def _build_tools(
-    ctx: ToolContext, *, search: bool, device_tools: Collection[str], enabled: Tools, spoken: bool = False,
+    ctx: ToolContext, *, search: bool, device_tools: Collection[str], enabled: Tools,
 ) -> list[BaseTool]:
     expression = make_express(ctx, device_tools=device_tools, enabled=enabled)
     tools = [expression] if expression is not None else []
@@ -58,23 +56,20 @@ def _build_tools(
         for entry in REGISTRY
         if _is_active(entry, search=search, device_tools=device_tools, enabled=enabled)
     )
-    # Turn-taking isn't a setting, so stay_quiet is always offered. Realtime speaks natively; only Local needs speak().
-    if spoken:
-        tools.append(speak)
-    tools.append(stay_quiet)
+    tools.extend((speak, stay_quiet))  # turn-taking is always available
     return tools
 
 
-def tool_specs(*, device_tools: Collection[str], enabled: Tools, spoken: bool = False) -> list[dict]:
+def tool_specs(*, device_tools: Collection[str], enabled: Tools) -> list[dict]:
     """OpenAI function schemas for the tools a robot reporting device_tools would be offered, without a session."""
     # Factories only read ctx when their tool is invoked, so schema export needs no live device.
     no_ctx: Any = None
-    tools = _build_tools(no_ctx, search=enabled.search_web, device_tools=device_tools, enabled=enabled, spoken=spoken)
+    tools = _build_tools(no_ctx, search=enabled.search_web, device_tools=device_tools, enabled=enabled)
     return [tool_schema(t) for t in tools]
 
 
 class Toolbox:
-    """Binds enabled LangChain @tool instances to one robot session for both Local and Realtime backends."""
+    """Binds enabled LangChain tools to one robot session."""
 
     def __init__(
         self,
@@ -91,39 +86,10 @@ class Toolbox:
     async def speaking(self) -> None:
         await self.ctx.speaking()
 
-    def langchain_tools(self, *, spoken: bool = False) -> list[BaseTool]:
+    def langchain_tools(self) -> list[BaseTool]:
         """Active LangChain tools for this session: enabled in settings and supported by the connected robot."""
         return _build_tools(self.ctx, search=self.ctx.search is not None,
-                           device_tools=self.ctx.device.tools, enabled=self.enabled, spoken=spoken)
-
-    def specs(self) -> list[dict]:
-        return [tool_schema(t) for t in self.langchain_tools()]
-
-    async def call(self, name: str, arguments: str) -> tuple[dict, str | None]:
-        """Run one tool call by name and JSON arguments string; return (result dict, JPEG data URL or None).
-
-        Used by Realtime mode (and direct tool tests). To stop a call, cancel its task.
-        """
-        try:
-            args = json.loads(arguments or "{}")
-        except ValueError as exc:
-            return {"error": str(exc)}, None
-        if not isinstance(args, dict):
-            return {"error": "Tool arguments must be a JSON object."}, None
-        active = {t.name: t for t in self.langchain_tools()}
-        bound = active.get(name)
-        if bound is None:
-            return {"error": f"Tool '{name}' is not available."}, None
-        # Validate explicitly so extra fields on 0-arg tools are also rejected (LangChain skips _parse_input for them).
-        try:
-            validated = bound.args_schema.model_validate(args).model_dump()
-        except ValidationError as exc:
-            return {"error": str(Invalid(problems(exc)))}, None
-        # Invoke the tool's coroutine directly in Realtime so LangChain's on_tool_end callback doesn't add an
-        # extra event-loop yield after a gesture starts (which would let a concurrent abort cancel its result).
-        result = await bound.coroutine(**validated)
-        photo_taken = name == "take_photo" and "error" not in result
-        return result, self.ctx.consume_photo() if photo_taken else None
+                           device_tools=self.ctx.device.tools, enabled=self.enabled)
 
 
 __all__ = [

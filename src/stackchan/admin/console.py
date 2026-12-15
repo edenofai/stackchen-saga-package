@@ -101,20 +101,18 @@ class Admin:
         return saved(lambda if_match: self.prompts.save(name, body["text"], if_match), request)
 
     async def preview(self, request):
-        """The system prompt and tools a backend sends, from the saved prompts and, in Local, the people in Memory,
-        for a robot with the Saga patch."""
+        """The system prompt and tools the agent uses with Saga firmware, including the people in Memory."""
         backend = request.query.get("backend", "local")
-        if backend not in ("local", "realtime"):
-            return problem(400, "backend must be local or realtime")
+        if backend != "local":
+            return problem(400, "backend must be local")
         enabled = self.running.tools
         search = request.query["search"] == "1" if "search" in request.query else enabled.search_web
         preview_tools = enabled.model_copy(update={"search_web": search})
         self.prompts.reload()
-        system = self.prompts["personality"]
         return web.json_response({
             "backend": backend, "search": search,
-            "system": with_people(system, self.people.all()) if backend == "local" else system,
-            "tools": tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools, spoken=backend == "local"),
+            "system": with_people(self.prompts["personality"], self.people.all()),
+            "tools": tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools),
         })
 
     async def read_settings(self, request):

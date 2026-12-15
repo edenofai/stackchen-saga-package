@@ -1,16 +1,15 @@
-// Prompts: edit the files in prompts/, and preview the full system prompt and tools each mode sends.
+// Edit the files in prompts/ and preview the system prompt and tools the bridge sends.
 import { api, failed, get } from "./api.js";
 import { SAVE_TITLE, app, h, navItem, notice, pageHead, plural, put, showing, subtle } from "./ui.js";
 
 const PROMPT_KEY = "stackchan-admin-prompt";
 const PREVIEW = "@preview";
-const MODES = { local: "Local", realtime: "Realtime" };
 
 let prompts = [];   // catalog entries from the bridge
 let drafts = {};    // prompt name -> unsaved text, only while it differs from the saved text
 let notices = {};   // prompt name -> what its draft's last save said, shown whenever its editor opens
 let selected = localStorage.getItem(PROMPT_KEY);
-let preview = { backend: "local", search: null };
+let previewSearch = null;
 
 const findPrompt = (name) => prompts.find((p) => p.name === name);
 const draftOf = (prompt) => drafts[prompt.name] ?? prompt.text;
@@ -35,24 +34,18 @@ export function discard() {
   notices = {};
 }
 
-function badges(usedBy, mini) {
-  return usedBy.map((mode) => h("span", { class: `${mini ? "mini" : "badge"} ${mode}`,
-                                          title: mini ? `Only in ${MODES[mode]} mode` : null },
-                                mini ? mode.toUpperCase() : MODES[mode]));
-}
-
 function counts(text) {
   return `${plural((text.match(/\S+/g) || []).length, "word")} · ${plural(text.length, "character")}`;
 }
 
 export function render() {
-  const item = (name, label, extra) => navItem(name, label, () => select(name), extra);
+  const item = (name, label) => navItem(name, label, () => select(name));
   const side = h("nav", { class: "card side", "aria-label": "Prompts" },
-    h("ul", {}, prompts.map((p) => item(p.name, p.title, p.used_by.length === 1 ? badges(p.used_by, true) : null))),
+    h("ul", {}, prompts.map((p) => item(p.name, p.title))),
     h("h3", {}, "Review"),
     h("ul", {}, item(PREVIEW, "Full system prompt")));
   put(app,
-    pageHead("Prompts", "Edit StackChan’s personality, battery reminders, spoken replies, and memory summary.", "wide"),
+    pageHead("Prompts", "Edit StackChan’s personality, battery reminder, and conversation summary prompts.", "wide"),
     h("div", { class: "split" }, side, h("section", { class: "card pane", id: "pane", "aria-live": "polite" })));
   renderPane();
 }
@@ -107,7 +100,7 @@ function renderEditor(prompt) {
   };
   area.addEventListener("input", update);
   put(pane,
-    h("div", { class: "pane-head" }, h("h2", {}, prompt.title), h("div", { class: "badges" }, badges(prompt.used_by))),
+    h("h2", {}, prompt.title),
     h("p", { class: "desc" }, prompt.description),
     prompt.placeholders.length
       ? h("p", { class: "chips" }, "Keep", prompt.placeholders.map((name) => h("code", { class: "chip" }, `{${name}}`)),
@@ -163,28 +156,23 @@ async function reloadPrompt(name) {
 
 async function renderPreview() {
   const pane = document.getElementById("pane");
-  const { backend, search } = preview;
-  const query = new URLSearchParams({ backend });
-  if (search !== null) query.set("search", search ? "1" : "0");
+  const query = previewSearch === null ? "" : `?search=${previewSearch ? "1" : "0"}`;
   let data;
   try {
-    data = await get(`/admin/api/preview?${query}`);
+    data = await get(`/admin/api/preview${query}`);
   } catch (error) { failed(error); return; }
   if (selected !== PREVIEW) return;  // the user moved on while it loaded
 
-  const choose = (value) => { preview = { backend: value, search: null }; renderPreview(); };
   const unsaved = Object.keys(drafts).length;
   put(pane,
-    h("div", { class: "pane-head" }, h("h2", {}, "System Prompt and Tools")),
-    h("p", { class: "desc" }, "Preview the saved prompts and built-in tool instructions for each mode. In a live "
-      + "conversation, head and camera tools depend on the robot’s capabilities."),
+    h("h2", {}, "System Prompt and Tools"),
+    h("p", { class: "desc" }, "In a live conversation, head and camera tools depend on the robot’s capabilities."),
     h("div", { class: "controls" },
-      h("div", { class: "segmented", role: "group", "aria-label": "Mode" },
-        Object.entries(MODES).map(([value, label]) => h("button", { type: "button", "aria-pressed": String(value === backend),
-                                                                    onclick: () => choose(value) }, label))),
       h("label", { class: "check" },
         h("input", { type: "checkbox", checked: data.search, onchange: (event) => {
-          preview.search = event.target.checked; renderPreview(); } }),
+          previewSearch = event.target.checked;
+          renderPreview();
+        } }),
         "With web search")),
     h("div", { class: "pane-body" },
       unsaved ? notice("warn", `${plural(unsaved, "unsaved prompt")} not shown. Save to include `
