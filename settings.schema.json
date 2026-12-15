@@ -83,9 +83,10 @@
           "type": "string"
         },
         "tts": {
-          "description": "Kokoro for MLX. A new model loads when the bridge restarts.",
+          "description": "Kokoro is fast with per-language voices. Fish Audio S2 Pro is expressive and can clone a voice from models/voices/. A new model loads when the bridge restarts.",
           "examples": [
-            "mlx-community/Kokoro-82M-bf16"
+            "mlx-community/Kokoro-82M-bf16",
+            "mlx-community/fish-audio-s2-pro-8bit"
           ],
           "title": "Speech synthesis (TTS)",
           "type": "string"
@@ -95,6 +96,12 @@
           "description": "Display sentences on the screen as Stackchan speaks.",
           "title": "Show speech bubble",
           "type": "boolean"
+        },
+        "fish_voice": {
+          "default": "",
+          "description": "Reference clip in models/voices/ (<name>.wav + <name>.txt) for Fish Audio S2. Leave blank for the default voice.",
+          "title": "Voice",
+          "type": "string"
         },
         "voices": {
           "$ref": "#/$defs/Voices",

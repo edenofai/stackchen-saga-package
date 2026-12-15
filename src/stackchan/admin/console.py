@@ -9,7 +9,7 @@ from aiohttp import web
 
 from .. import llm
 from ..prompts import REGISTRY, with_people
-from ..settings import Conflict, Invalid, SettingsFile, schema, settings, validate
+from ..settings import Conflict, Invalid, PATHS, SettingsFile, list_voices, schema, settings, validate
 from ..status import Log, row
 from ..tools import ALL_DEVICE_TOOLS, tool_specs
 from .http import json_body, problem
@@ -115,7 +115,8 @@ class Admin:
             return problem(500, f"Can't read settings.json ({exc}). Fix the file, then try again.")
         # After a save only the settings that wait for a restart can differ, unless the file was edited by hand.
         return web.json_response({"data": data, "schema": schema(), "restart_needed": self.restart_needed(data),
-                                  "tavily_available": bool(os.environ.get("TAVILY_API_KEY"))},
+                                  "tavily_available": bool(os.environ.get("TAVILY_API_KEY")),
+                                  "fish_voices": list_voices(self.settings_file.file.parent / PATHS["voices"])},
                                  headers={"ETag": tag})
 
     async def save_settings(self, request):

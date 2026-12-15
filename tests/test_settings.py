@@ -7,7 +7,7 @@ import unittest
 from stackchan import settings as config
 from stackchan.prompts import REGISTRY, PromptError, Prompts, check
 from stackchan.settings import (ASR_MODELS, TTS_MODELS, Conflict, Invalid, SettingsError, SettingsFile, etag, kokoro,
-                                load, schema, settings)
+                                list_voices, load, schema, settings)
 from support import ROOT, copy_settings, make_prompts, temp_folder
 
 
@@ -33,16 +33,39 @@ class SettingsTest(unittest.TestCase):
         file = copy_settings(self)
         loaded = load(file)
         self.assertEqual(loaded.path("prompts"), file.parent / "prompts")
+        self.assertEqual(loaded.path("voices"), file.parent / "models/voices")
         self.assertEqual(loaded.path("memory"), file.parent / "memory.sqlite")
 
     def test_dropdowns_offer_the_shipped_values(self):
         """The console preselects each shipped value from its list, not as an unlisted extra."""
         self.assertIn(settings.speech.asr, ASR_MODELS)
+        self.assertEqual(TTS_MODELS, ["mlx-community/Kokoro-82M-bf16", "mlx-community/fish-audio-s2-pro-8bit"])
         self.assertIn(settings.speech.tts, TTS_MODELS)
         for language, voice in settings.speech.voices:
             self.assertIn(voice, kokoro(language))
             for option in kokoro(language):  # and validation accepts every voice the dropdown offers
                 config.Voices.model_validate({**settings.speech.voices.model_dump(), language: option})
+
+    def test_fish_voice_defaults_validation_and_discovery(self):
+        data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
+        del data["speech"]["fish_voice"]
+        self.assertEqual(config.validate(data).speech.fish_voice, "")
+        data["speech"]["fish_voice"] = " sample "
+        self.assertEqual(config.validate(data).speech.fish_voice, "sample")
+        for bad in ("../escape", "dir/voice", "..", "."):
+            data["speech"]["fish_voice"] = bad
+            with self.assertRaisesRegex(Invalid, "speech.fish_voice"):
+                config.validate(data)
+        folder = temp_folder(self) / "voices"
+        self.assertEqual(list_voices(folder), [])
+        folder.mkdir()
+        (folder / "zeta.wav").write_bytes(b"")
+        (folder / "zeta.txt").write_text("hi", encoding="utf-8")
+        (folder / "alpha.wav").write_bytes(b"")
+        (folder / "alpha.txt").write_text("hi", encoding="utf-8")
+        (folder / "orphan.wav").write_bytes(b"")
+        (folder / "notes.txt").write_text("hi", encoding="utf-8")
+        self.assertEqual(list_voices(folder), ["alpha", "zeta"])
 
     def test_older_file_drops_retired_backend_on_save(self):
         file = copy_settings(self)

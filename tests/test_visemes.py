@@ -1,6 +1,7 @@
 import json
 import struct
 import unittest
+import wave
 from types import SimpleNamespace
 from unittest import mock
 
@@ -9,10 +10,11 @@ import opuslib_next as opus
 
 from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES
 from stackchan.device import Device
-from stackchan.local.speech import Speech
+from stackchan.local.speech import FISH_GAIN, FISH_PARAMS, Speech, resample
+from stackchan.settings import settings
 from stackchan.visemes import (AFTER, AH, BEFORE, CLOSED, EARLY, EE, GLIDES, NARROW, OO, REST, SCHWA, SLOT, SOUNDS,
                                UNIT, frame, runs)
-from support import ROOT
+from support import ROOT, temp_folder
 
 
 # Kokoro's own output for "Peekaboo!" in af_bella: its phonemes, and a duration for each plus one at either end.
@@ -108,6 +110,80 @@ class SynthesisTest(unittest.TestCase):
         self.assertEqual(cues, [(CLOSED, UNIT), (REST, 2 * UNIT),
                                 (REST, SLOT), (SCHWA, SLOT),
                                 (EE, UNIT), (REST, 2 * UNIT)])
+
+    def test_fish_synthesis_resamples_caches_reference_and_tracks_loudness(self):
+        voices = temp_folder(self) / "voices"
+        voices.mkdir()
+        with wave.open(str(voices / "sample.wav"), "wb") as out:
+            out.setnchannels(2)
+            out.setsampwidth(2)
+            out.setframerate(16000)
+            out.writeframes(np.zeros(1600 * 2, dtype="<i2").tobytes())
+        (voices / "sample.txt").write_text("Reference transcript.\n", encoding="utf-8")
+
+        raw = np.concatenate([np.zeros(4410, dtype=np.float32), np.full(4410, 0.25, dtype=np.float32)])
+        prepared, calls = [], []
+
+        class FakeFish:
+            sample_rate = 44100
+
+            def _prepare_reference_prompt(self, ref_audio, ref_text):
+                if ref_audio is None:
+                    return [], []
+                prepared.append((len(ref_audio), ref_text))
+                return [ref_text], [np.array([[1, 2]], dtype=np.int32)]
+
+            def generate(self, **kwargs):
+                calls.append(kwargs)
+                prompts = self._prepare_reference_prompt(kwargs.get("ref_audio"), kwargs.get("ref_text"))
+                calls[-1]["resolved_prompts"] = prompts
+                yield SimpleNamespace(audio=raw, sample_rate=44100)
+
+        speech = Speech(ROOT, voices)
+        self.addCleanup(speech.pool.shutdown)
+        speech.tts = FakeFish()
+        speech._cloning = True
+        mlx_core = SimpleNamespace(
+            float32=np.float32,
+            array=lambda x: np.asarray(x, dtype=np.float32),
+            zeros=lambda shape, dtype=np.float32: np.zeros(shape, dtype=dtype),
+            eval=mock.Mock(),
+            clear_cache=mock.Mock(),
+        )
+        mlx = SimpleNamespace(core=mlx_core)
+        expected = np.tanh(resample(raw, 44100, RATE) * FISH_GAIN)
+
+        with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx_core}):
+            with mock.patch.object(settings.speech, "fish_voice", ""):
+                pcm, cues = speech._synthesize("Hello.", "english")
+                self.assertEqual(pcm, (expected * 32767).astype("<i2").tobytes())
+                self.assertEqual(sum(length for _, length in cues), len(expected))
+                self.assertIn(REST, [pose for pose, _ in cues])
+                self.assertIn(SCHWA, [pose for pose, _ in cues])
+                self.assertEqual(speech._synthesize("Hello.", "english", mouth_cues=False), (pcm, []))
+                self.assertEqual({k: calls[0][k] for k in FISH_PARAMS}, FISH_PARAMS)
+                self.assertNotIn("ref_audio", calls[0])
+                self.assertEqual(prepared, [])
+
+            with mock.patch.object(settings.speech, "fish_voice", "sample"):
+                speech._synthesize("First line.", "english")
+                speech._synthesize("Second line.", "english")
+                self.assertEqual(len(prepared), 1)
+                self.assertEqual(prepared[0], (4410, "Reference transcript."))
+                self.assertEqual(calls[-1]["resolved_prompts"][0], ["Reference transcript."])
+                mlx_core.eval.assert_called_once()
+
+            with mock.patch.object(settings.speech, "fish_voice", "missing"), self.assertLogs(level="WARNING"):
+                pcm_fallback, _ = speech._synthesize("Fallback.", "english")
+                self.assertEqual(pcm_fallback, pcm)
+                self.assertNotIn("ref_audio", calls[-1])
+
+            orig_prepare = speech.tts._prepare_reference_prompt
+            with (mock.patch.object(settings.speech, "fish_voice", "sample"),
+                  mock.patch.object(speech.tts, "generate", side_effect=RuntimeError("boom")),
+                  self.assertLogs(level="ERROR")):
+                self.assertEqual(speech._synthesize("Broken.", "english"), (b"", []))
+            self.assertEqual(speech.tts._prepare_reference_prompt, orig_prepare)
 
 
 class FrameTest(unittest.TestCase):

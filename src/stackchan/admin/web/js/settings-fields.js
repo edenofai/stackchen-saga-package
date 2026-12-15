@@ -15,6 +15,10 @@ function choices(key, node, value, ctx) {
       const name = SEARCH_LABELS[option] || option;
       return { value: option, label: disabled ? `${name} (requires TAVILY_API_KEY in .env)` : name, disabled };
     });
+  } else if (key === "speech.fish_voice") {
+    value = value ?? "";
+    options = [{ value: "", label: "Default (no reference clip)" },
+               ...ctx.fishVoices.map((name) => ({ value: name, label: name }))];
   } else if (node.enum || node.examples) {
     options = (node.enum || node.examples).map((option) => ({ value: option, label: option }));
   } else {
@@ -135,10 +139,16 @@ function renderField(path, node, value, ctx, layout = "rows") {
   } else if (options) {
     if (key === "tools.search_provider" && value === "tavily" && !ctx.tavilyAvailable) {
       note = h("p", { class: "help warn" }, "TAVILY_API_KEY is missing. Using DuckDuckGo until you add it.");
+    } else if (key === "speech.fish_voice" && value && !ctx.fishVoices.includes(value)) {
+      note = h("p", { class: "help warn" }, `models/voices/${value}.wav and ${value}.txt were not found. Using the default voice until you add them.`);
     }
     control = h("select", { id, onchange: (event) => {
       ctx.setValue(path, event.target.value);
-      if (note) note.hidden = event.target.value !== "tavily";
+      if (note) {
+        note.hidden = key === "speech.fish_voice"
+          ? !event.target.value || ctx.fishVoices.includes(event.target.value)
+          : event.target.value !== "tavily";
+      }
     } }, options.map((option) => h("option", { value: option.value, selected: option.value === value,
                                                disabled: option.disabled }, option.label)));
   } else if (node.type === "integer") {

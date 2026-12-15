@@ -13,6 +13,13 @@ const fields = new Map();   // settings path -> field and validation message
 let stopSpy = null;         // detaches the sidebar scroll-spy when settings re-renders or closes
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const isFish = (model) => /fish/i.test(model || "");
+
+function syncSpeech() {
+  const fish = isFish(draft.speech?.tts);
+  fields.get("speech.voices").box.hidden = fish;
+  fields.get("speech.fish_voice").box.hidden = !fish;
+}
 
 function countChanges(a, b) {
   if (same(a, b)) return 0;
@@ -99,6 +106,7 @@ function setValue(path, value) {
     if (value !== "local") clearError(["llm", "base_url"]);
     relist();
   }
+  if (key === "speech.tts") syncSpeech();
   if (key === "tools.search_web") fields.get("tools.search_provider").box.hidden = !value;
   updateSaveBar();
 }
@@ -158,6 +166,7 @@ export function render() {
     resolve, draftAt, setValue, relist,
     register: (key, entry) => fields.set(key, entry),
     tavilyAvailable: settings.tavily_available,
+    fishVoices: settings.fish_voices || [],
   };
   let jumpTo = () => {};
   const sections = Object.entries(settings.schema.properties)
@@ -192,6 +201,7 @@ export function render() {
   jumpTo = bindScrollSpy(sections) || jumpTo;
   renderBanner();
   updateSaveBar();
+  syncSpeech();
   relist();
 }
 

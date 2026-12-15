@@ -18,11 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 FILE = Path(os.environ.get("STACKCHAN_SETTINGS", "settings.json")).resolve()
 SCHEMA_REF = "./settings.schema.json"
 # In the folder of settings.json.
-PATHS = {"prompts": "prompts", "models": "models", "memory": "memory.sqlite", "people": "people.sqlite"}
+PATHS = {"prompts": "prompts", "models": "models", "voices": "models/voices", "memory": "memory.sqlite",
+         "people": "people.sqlite"}
 
 # What the console's dropdowns offer, also listed as examples in settings.schema.json so editors suggest them.
 ASR_MODELS = ["mlx-community/Qwen3-ASR-0.6B-8bit", "mlx-community/Qwen3-ASR-1.7B-8bit"]
-TTS_MODELS = ["mlx-community/Kokoro-82M-bf16"]
+TTS_MODELS = ["mlx-community/Kokoro-82M-bf16", "mlx-community/fish-audio-s2-pro-8bit"]
 # Kokoro's voices for the languages below. A voice's first letter is its language code: af_bella, zf_xiaobei.
 KOKORO_VOICES = """
     af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky
@@ -35,6 +36,12 @@ CODES = {"english": "ab", "mandarin": "z", "spanish": "e", "french": "f", "itali
 
 def kokoro(language):
     return [voice for voice in KOKORO_VOICES if voice[0] in CODES[language]]
+
+
+def list_voices(folder):
+    """Named Fish Audio reference clips in models/voices/ that have both <name>.wav and <name>.txt."""
+    folder = Path(folder)
+    return sorted(p.stem for p in folder.glob("*.wav") if p.with_suffix(".txt").exists()) if folder.is_dir() else []
 
 
 class Section(BaseModel):
@@ -112,11 +119,23 @@ class Speech(Section):
     asr: str = Field(title="Speech recognition (STT)", examples=ASR_MODELS,
                      description="Qwen3-ASR for MLX. 1.7B hears more accurately than 0.6B but takes longer. A new "
                                  "model loads when the bridge restarts, downloading into models/ the first time.")
-    tts: str = Field(title="Speech synthesis (TTS)", description="Kokoro for MLX. A new model loads when the bridge "
-                                                                 "restarts.", examples=TTS_MODELS)
+    tts: str = Field(title="Speech synthesis (TTS)", examples=TTS_MODELS,
+                     description="Kokoro is fast with per-language voices. Fish Audio S2 Pro is expressive and can "
+                                 "clone a voice from models/voices/. A new model loads when the bridge restarts.")
     show_speech_bubble: bool = Field(False, strict=True, title="Show speech bubble",
                                      description="Display sentences on the screen as Stackchan speaks.")
+    fish_voice: str = Field("", title="Voice",
+                            description="Reference clip in models/voices/ (<name>.wav + <name>.txt) for Fish Audio S2. "
+                                        "Leave blank for the default voice.")
     voices: Voices = Field(title="Voice by language", description="Choose a voice for each language.")
+
+    @field_validator("fish_voice")
+    @classmethod
+    def simple_voice_name(cls, value):
+        value = value.strip()
+        if value and (Path(value).name != value or value in (".", "..")):
+            raise ValueError("Use a voice name from models/voices/, not a path")
+        return value
 
 
 class Tools(Section):

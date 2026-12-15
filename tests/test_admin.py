@@ -193,6 +193,31 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertIs(self.running.speech.show_speech_bubble, enabled)  # applied without a restart
             self.assertFalse(body["restart_needed"])
 
+    async def test_fish_tts_and_voices_in_admin_settings(self):
+        voices = self.settings_file.parent / "models/voices"
+        voices.mkdir(parents=True)
+        (voices / "sample.wav").write_bytes(b"")
+        (voices / "sample.txt").write_text("hello", encoding="utf-8")
+        (voices / "incomplete.wav").write_bytes(b"")
+        path = "/admin/api/settings"
+        _, body, tag = await self.api("GET", path)
+        self.assertEqual(body["fish_voices"], ["sample"])
+        self.assertEqual(body["schema"]["$defs"]["Speech"]["properties"]["tts"]["examples"],
+                         ["mlx-community/Kokoro-82M-bf16", "mlx-community/fish-audio-s2-pro-8bit"])
+        # Changing fish_voice applies live without a restart; switching the TTS model waits for a restart.
+        body["data"]["speech"]["fish_voice"] = "sample"
+        self.assertEqual((await self.api("PUT", path, {"data": body["data"]}, tag))[0], 200)
+        self.assertEqual(self.running.speech.fish_voice, "sample")
+        _, body, tag = await self.api("GET", path)
+        self.assertFalse(body["restart_needed"])
+
+        body["data"]["speech"]["tts"] = "mlx-community/fish-audio-s2-pro-8bit"
+        self.assertEqual((await self.api("PUT", path, {"data": body["data"]}, tag))[0], 200)
+        _, body, _ = await self.api("GET", path)
+        self.assertEqual(body["data"]["speech"]["tts"], "mlx-community/fish-audio-s2-pro-8bit")
+        self.assertEqual(self.running.speech.tts, settings.speech.tts)
+        self.assertTrue(body["restart_needed"])
+
     async def test_tools_setting_updates_preview_without_restart(self):
         path = "/admin/api/settings"
         _, body, tag = await self.api("GET", path)

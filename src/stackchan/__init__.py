@@ -44,7 +44,7 @@ def main():
     from .local import Local, Speech
 
     people = People(settings.path("people"))
-    backend = Local(Speech(settings.path("models")), prompts, settings.path("memory"), people)
+    backend = Local(Speech(settings.path("models"), settings.path("voices")), prompts, settings.path("memory"), people)
     console = row("Console", f"http://127.0.0.1:{settings.server.port}/admin")
     web.run_app(make_app(token, backend, Admin(prompts, people, log=log)), host=settings.server.host,
                 port=settings.server.port, access_log=None,
