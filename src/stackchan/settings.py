@@ -10,6 +10,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
 
@@ -61,10 +62,26 @@ class LanguageModel(Section):
         description="How much the model thinks before it replies. Higher levels think longer. Choose not supported "
                     "for a server that rejects reasoning_effort.")
 
+    @field_validator("base_url")
+    @classmethod
+    def local_address(cls, value, info):
+        if info.data.get("provider") == "local":
+            value = value.strip()
+            url = urlsplit(value)
+            if (url.scheme not in ("http", "https") or not url.hostname or url.query or url.fragment
+                    or any(char.isspace() for char in url.hostname)):
+                raise ValueError("Enter an HTTP or HTTPS base URL without a query or fragment.")
+            if url.username is not None:
+                raise ValueError("Use LLM_API_KEY in .env instead of credentials in the base URL.")
+            if url.port == 0:
+                raise ValueError("Use a port from 1 to 65535.")
+        return value
+
     @field_validator("local_model", "openai_model")
     @classmethod
     def require_selected_model(cls, value, info):
-        if info.field_name == f"{info.data.get('provider')}_model" and not value.strip():
+        value = value.strip()
+        if info.field_name == f"{info.data.get('provider')}_model" and not value:
             raise ValueError("Choose a model.")
         return value
 
@@ -239,6 +256,8 @@ class SettingsFile:
         """Return (settings without $schema, ETag)."""
         text = self.file.read_text(encoding="utf-8")
         data = _read_document(text)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a JSON object.")
         data.pop("$schema", None)
         try:
             data = validate(data).model_dump(mode="json")  # include defaults when editing an older file
@@ -247,8 +266,8 @@ class SettingsFile:
         return data, etag(text)
 
     def save(self, data, if_match):
-        """Validate and write data in canonical form; return the new ETag."""
-        settings = validate(data)
+        """Write settings in canonical form, validating raw edits first. Return the new ETag."""
+        settings = data if isinstance(data, Settings) else validate(data)
         text = self.file.read_text(encoding="utf-8")
         if if_match != etag(text):
             raise Conflict()

@@ -25,7 +25,9 @@ async def chat_model(config):
         chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, use_responses_api=True, store=False)
     else:
         effort = None if config.reasoning == "not supported" else config.reasoning
-        chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, reasoning_effort=effort)
+        # Local servers expose Chat Completions even for names LangChain routes to Responses.
+        chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, use_responses_api=False,
+                          reasoning_effort=effort)
     try:
         yield chat
     finally:

@@ -1,20 +1,15 @@
 // Schema-driven section, subsection, and field builders for the Settings page.
-import { h, subtle } from "./ui.js";
+import { h } from "./ui.js";
 
 const PROVIDER_LABELS = { openai: "OpenAI ChatGPT", local: "Local" };
-const isModel = (key) => key === "llm.openai_model" || key === "llm.local_model";
 const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
 
 // Keep saved values selectable even when a server no longer lists them.
 function choices(key, node, value, ctx) {
   let options;
-  if (isModel(key)) {
-    if (ctx.llm.loading) return [{ value, label: "Loading available models…" }];
-    options = ctx.llm.models.map((id) => ({ value: id, label: id }));
-    if (!value) options.unshift({ value: "", label: "Choose a model", disabled: true });
-  } else if (key === "llm.provider") {
+  if (key === "llm.provider") {
     options = node.enum.map((value) => ({ value, label: PROVIDER_LABELS[value] }));
-  } else if (key === "tools.search_provider" && node.enum) {
+  } else if (key === "tools.search_provider") {
     options = node.enum.map((option) => {
       const disabled = option === "tavily" && !ctx.tavilyAvailable;
       const name = SEARCH_LABELS[option] || option;
@@ -27,16 +22,6 @@ function choices(key, node, value, ctx) {
   }
   if (!options.some((option) => option.value === value)) options.unshift({ value, label: `${value} (not listed)` });
   return options;
-}
-
-function noteFor(key, value, ctx) {
-  if (isModel(key) && ctx.llm.error) {
-    return h("p", { class: "help warn" }, ctx.llm.error, " ", subtle("Retry", ctx.relist));
-  }
-  if (key === "tools.search_provider" && value === "tavily" && !ctx.tavilyAvailable) {
-    return h("p", { class: "help warn" }, "TAVILY_API_KEY is missing. Using DuckDuckGo until you add it.");
-  }
-  return null;
 }
 
 function children(path, node, ctx, layout = "rows") {
@@ -132,25 +117,28 @@ function renderBooleanField(path, node, value, ctx, layout) {
         h("div", { class: "switch-control" }, stateText, toggle), message));
   }
 
-  ctx.register(key, { box, message, node, layout });
+  ctx.register(key, { box, message });
   return box;
 }
 
-export function renderField(path, node, value, ctx, layout = "rows") {
+function renderField(path, node, value, ctx, layout = "rows") {
   if (node.type === "boolean") return renderBooleanField(path, node, value, ctx, layout);
   const id = `f-${path.join("-")}`;
   const key = path.join(".");
   const title = node.title || path.at(-1);
   const options = choices(key, node, value, ctx);
-  const note = noteFor(key, value, ctx);
-  let control;
+  let control, note;
 
-  if (options) {
-    const loading = isModel(key) && ctx.llm.loading;
-    control = h("select", { id, "aria-busy": loading ? "true" : null,
-                            disabled: isModel(key) && !ctx.llm.models.length, onchange: (event) => {
+  if (key === "llm.openai_model" || key === "llm.local_model") {
+    control = h("select", { id, onchange: (event) => ctx.setValue(path, event.target.value) });
+    note = h("p", { class: "help warn", hidden: true });
+  } else if (options) {
+    if (key === "tools.search_provider" && value === "tavily" && !ctx.tavilyAvailable) {
+      note = h("p", { class: "help warn" }, "TAVILY_API_KEY is missing. Using DuckDuckGo until you add it.");
+    }
+    control = h("select", { id, onchange: (event) => {
       ctx.setValue(path, event.target.value);
-      if (key === "tools.search_provider" && note) note.hidden = event.target.value !== "tavily";
+      if (note) note.hidden = event.target.value !== "tavily";
     } }, options.map((option) => h("option", { value: option.value, selected: option.value === value,
                                                disabled: option.disabled }, option.label)));
   } else if (node.type === "integer") {
@@ -169,6 +157,6 @@ export function renderField(path, node, value, ctx, layout = "rows") {
       h("label", { for: id }, title),
       node.description ? h("p", { class: "help" }, node.description) : null),
     h("div", { class: "field-control" }, control, note, message));
-  ctx.register(key, { box, message, node, layout });
+  ctx.register(key, { box, message, control, note });
   return box;
 }

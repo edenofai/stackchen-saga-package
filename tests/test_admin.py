@@ -249,7 +249,11 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
                 {"path": "speech.voices.french", "message": "af_bella is not a French voice"}])
 
     async def test_openai_models_use_fixed_endpoint_and_cloud_key(self):
+        requests = 0
+
         async def models(request):
+            nonlocal requests
+            requests += 1
             if request.headers.get("Authorization") != "Bearer cloud-key":
                 return web.json_response({"error": "private upstream details"}, status=401)
             ids = ["o3-mini", "text-embedding-3-small", "gpt-4o-realtime-preview", "gpt-4.1-mini",
@@ -264,7 +268,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(mock.patch.object(llm, "OPENAI_URL", str(upstream.make_url("/v1"))))
         self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "cloud-key", "LLM_API_KEY": "local-key"}))
         path = "/admin/api/models?provider=openai&url=http://127.0.0.1:9/v1"
-        self.assertEqual((await self.api("GET", path))[1], {"models": ["gpt-4.1-mini", "gpt-5", "o3-mini"]})
+        for _, body, _ in await asyncio.gather(self.api("GET", path), self.api("GET", path)):
+            self.assertEqual(body, {"models": ["gpt-4.1-mini", "gpt-5", "o3-mini"]})
+        self.assertEqual(requests, 1)
         for key in ("wrong-secret", ""):
             os.environ["OPENAI_API_KEY"] = key
             status, body, _ = await self.api("GET", path)
@@ -272,6 +278,46 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("OPENAI_API_KEY", body["error"])
             self.assertNotIn("wrong-secret", body["error"])
             self.assertNotIn("private upstream details", body["error"])
+
+    async def test_empty_local_list_is_retryable_and_success_expires(self):
+        ids = []
+
+        async def models(request):
+            return web.json_response({"data": [{"id": model} for model in ids]})
+
+        server = web.Application()
+        server.router.add_get("/v1/models", models)
+        upstream = TestServer(server)
+        await upstream.start_server()
+        self.addAsyncCleanup(upstream.close)
+        path = "/admin/api/models?" + urlencode({"url": str(upstream.make_url("/v1"))})
+        _, body, _ = await self.api("GET", path)
+        self.assertIn("no models", body["error"])
+        with mock.patch.dict(llm.LIST_TTL, local=0):
+            ids.append("local-model")
+            self.assertEqual((await self.api("GET", path))[1], {"models": ids})
+        ids.append("another-model")
+        self.assertEqual((await self.api("GET", path))[1], {"models": ids})
+
+    async def test_new_model_server_does_not_wait_for_the_previous_one(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def fetch(provider, url, key):
+            if url == "http://slow":
+                started.set()
+                await release.wait()
+            return [url]
+
+        catalog = llm.ModelCatalog()
+        with mock.patch.object(llm, "_fetch_models", side_effect=fetch) as request:
+            async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+                tasks.create_task(catalog.list("local", "http://slow"))
+                await started.wait()
+                self.assertEqual(await catalog.list("local", "http://new"), ["http://new"])
+                release.set()
+            self.assertEqual(await catalog.list("local", "http://new"), ["http://new"])
+            self.assertEqual(request.await_count, 2)
 
     async def test_switch_to_openai_keeps_local_settings(self):
         path = "/admin/api/settings"

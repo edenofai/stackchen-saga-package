@@ -102,6 +102,17 @@ class SettingsTest(unittest.TestCase):
             data["llm"][f"{provider}_model"] = "my-model"
             self.assertEqual(config.validate(data).llm.model, "my-model")
 
+    def test_only_local_requires_a_valid_server_address(self):
+        data = settings.model_dump()
+        data["llm"].update(provider="local", local_model="test-model")
+        for url in ("", "localhost:1234/v1", "https://", "http://localhost:65536", "http://localhost/?q=1",
+                    "https://bad address/v1", "http://user:pass@localhost"):
+            data["llm"]["base_url"] = url
+            with self.assertRaisesRegex(Invalid, "llm.base_url"):
+                config.validate(data)
+        data["llm"].update(provider="openai", openai_model="gpt-5")
+        self.assertEqual(config.validate(data).llm.model, "gpt-5")
+
     def test_web_search_defaults_to_duckduckgo(self):
         self.assertEqual(config.Tools().search_provider, "duckduckgo")
         self.assertEqual(config.Tools(search_provider="tavily").search_provider, "tavily")

@@ -554,9 +554,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.backend.describe())[1]["note"], "Loaded in 1.0s")
         asked = self.model_lists
         self.assertEqual((await self.backend.describe())[0], model)
-        self.assertEqual(self.model_lists, asked)  # the server is asked at most every 10 s, unless the model changes
         with self.saved(local_model="missing"):
             model = (await self.backend.describe())[0]
+        self.assertEqual(self.model_lists, asked)  # changing the selection reuses the server's list
         self.assertEqual((model["note"], model["problem"]), (f"{self.base_url} doesn't list it", True))
         with self.saved(base_url="http://127.0.0.1:9/v1"):
             model = (await self.backend.describe())[0]
@@ -593,7 +593,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_saved_model_applies_from_the_next_conversation(self):
         async with asyncio.timeout(10):
-            for model, reasoning in (("test-model", "low"), ("other-model", "none"), ("plain-model", "not supported")):
+            for model, reasoning in (("test-model", "low"), ("other-model", "none"), ("local-codex", "not supported")):
                 with self.saved(local_model=model, reasoning=reasoning):
                     device, _ = await self.connect([])
                     self.replies = [sse({"content": "Hi."})]

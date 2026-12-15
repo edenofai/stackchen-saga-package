@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from stackchan import visemes
+from stackchan import llm, visemes
 from stackchan.audio import FRAME_BYTES, SAMPLES
 from stackchan.memory import People
 from stackchan.prompts import Prompts
@@ -23,6 +23,7 @@ class Backend:
     stop_listening()."""
 
     def __init__(self):
+        self.models = llm.ModelCatalog()
         self.waiting = asyncio.Event()  # set while voice_sample() waits
         self.heard = None
 

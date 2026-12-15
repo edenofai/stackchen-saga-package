@@ -27,7 +27,6 @@ STEPS = 24  # agent graph steps per reply: a summary check, a model call and a t
 # The firmware sleeps once it has been idle this many seconds with no session open. A robot away this long has
 # (on battery) slept, and its next connection, from a tap or the wake word, starts a new, blank conversation.
 SLEEP = 300
-MODEL_CHECK = 10  # seconds Home reuses the server's answer about the model
 
 LEVEL_PLACEHOLDER = "<battery_level>"
 LEVEL_WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
@@ -59,8 +58,7 @@ class Local:
         self.stack = contextlib.AsyncExitStack()
         self.search = self.search_provider = None  # the search callable, and the provider it actually uses
         self.search_setting = None  # the provider self.search was made for
-        # When Home last checked the model, the settings it checked and the row it showed.
-        self.model_check = (float("-inf"), None, None)
+        self.models = llm.ModelCatalog()
 
     def current_search(self):
         """Rebuild the search tool only when its provider changes."""
@@ -125,22 +123,16 @@ class Local:
                 search_row]
 
     async def model_row(self):
-        """The language model and whether its server lists it, asked at most every MODEL_CHECK seconds."""
+        """Check the current selection against the same list the model picker offers."""
         config = settings.llm
-        source = "OpenAI" if config.provider == "openai" else config.base_url
-        asked, asked_about, cached = self.model_check
-        if asked_about == config and time.monotonic() - asked < MODEL_CHECK:
-            return cached
         try:
-            listed = await llm.models(config.provider, config.base_url)
+            listed = await self.models.list(config.provider, config.base_url)
         except llm.ModelError as exc:
-            found = row("Language model", config.model, str(exc), problem=True)
-        else:
-            missing = config.model not in listed
-            found = row("Language model", config.model, f"{source} doesn't list it" if missing else source,
-                        problem=missing)
-        self.model_check = (time.monotonic(), config, found)
-        return found
+            return row("Language model", config.model, str(exc), problem=True)
+        source = "OpenAI" if config.provider == "openai" else config.base_url
+        if config.model not in listed:
+            return row("Language model", config.model, f"{source} doesn't list it", problem=True)
+        return row("Language model", config.model, source)
 
     async def session(self, device):
         config = settings.llm

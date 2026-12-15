@@ -1,6 +1,6 @@
 // Settings: a form over settings.json, drawn from its JSON schema.
-import { api, failed } from "./api.js";
-import { renderField, renderSection } from "./settings-fields.js";
+import { api, failed, get } from "./api.js";
+import { renderSection } from "./settings-fields.js";
 import { SAVE_TITLE, app, h, navItem, notice, pageHead, plural, put, showing, subtle, toast } from "./ui.js";
 
 const INTRO = "Most changes apply from the next conversation. Restart the bridge after changing server settings or speech models.";
@@ -8,8 +8,8 @@ const INTRO = "Most changes apply from the next conversation. Restart the bridge
 let settings = null;        // { data, schema, etag, restart_needed }
 let settingsError = null;   // why settings.json didn't load, shown on the Settings tab
 let draft = null;           // unsaved settings
-let llm = { models: [] };   // the current provider's model list or pending request
-const fields = new Map();   // settings path -> { box, message, node, layout } for showing errors and redrawing a field
+let modelRequest = 0;       // ignore late responses after a provider or URL change
+const fields = new Map();   // settings path -> field and validation message
 let stopSpy = null;         // detaches the sidebar scroll-spy when settings re-renders or closes
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -26,7 +26,7 @@ export async function load() {
   loadSettings(await api("/admin/api/settings"));
 }
 
-// List only the active provider, without delaying the rest of the console.
+// Update only the active model picker so its validation message survives a slow lookup.
 async function relist() {
   const { provider = "local", base_url = "" } = draft.llm || {};
   const local = provider === "local";
@@ -35,29 +35,38 @@ async function relist() {
   fields.get("llm.local_model").box.hidden = !local;
   fields.get("llm.openai_model").box.hidden = local;
 
-  const query = new URLSearchParams({ provider });
-  if (local) query.set("url", base_url);
-  const source = query.toString();
-  if (source === llm.source && !llm.error) return;
-
+  const request = ++modelRequest;
   const name = local ? "local_model" : "openai_model";
-  function redraw() {
-    const entry = fields.get(`llm.${name}`);
-    entry.box.replaceWith(renderField(["llm", name], entry.node, draft.llm?.[name], fieldContext()));
-  }
+  const { control, note } = fields.get(`llm.${name}`);
+  control.disabled = true;
+  control.setAttribute("aria-busy", "true");
+  put(control, h("option", { value: "" }, "Loading available models…"));
+  note.hidden = true;
 
-  const request = { source, models: [], loading: true };
-  llm = request;
-  redraw();
+  const query = new URLSearchParams(local ? { provider, url: base_url } : { provider });
   let result;
   try {
-    result = (await api(`/admin/api/models?${source}`)).data;
+    result = await get(`/admin/api/models?${query}`);
   } catch (error) {
     result = { error: error.message };
   }
-  if (llm !== request) return;  // switched providers or URLs while waiting
-  llm = { source, models: result.models || [], error: result.error };
-  if (showing("settings")) redraw();
+  if (request !== modelRequest || !control.isConnected) return;
+
+  const { models = [], error } = result;
+  const saved = draft.llm?.[name] || "";
+  control.removeAttribute("aria-busy");
+  control.disabled = !models.length;
+  put(control, models.map((id) => h("option", { value: id }, id)));
+  if (!saved) {
+    control.prepend(h("option", { value: "", disabled: true }, "Choose a model"));
+  } else if (!models.includes(saved)) {
+    control.prepend(h("option", { value: saved }, error ? saved : `${saved} (not listed)`));
+  }
+  control.value = saved;
+  if (error) {
+    put(note, error, " ", subtle("Retry", relist));
+    note.hidden = false;
+  }
 }
 
 // A settings.json that doesn't load closes only the Settings tab, so Home can still show what went wrong.
@@ -84,20 +93,15 @@ const draftAt = (path) => path.reduce((object, key) => object[key], draft);
 function setValue(path, value) {
   draftAt(path.slice(0, -1))[path.at(-1)] = value;
   clearError(path);
-  if (path.join(".") === "llm.provider") {
+  const key = path.join(".");
+  if (key === "llm.provider") {
     clearError(["llm", value === "local" ? "openai_model" : "local_model"]);
+    if (value !== "local") clearError(["llm", "base_url"]);
     relist();
   }
-  if (path.join(".") === "tools.search_web") fields.get("tools.search_provider").box.hidden = !value;
+  if (key === "tools.search_web") fields.get("tools.search_provider").box.hidden = !value;
   updateSaveBar();
 }
-
-const fieldContext = () => ({
-  resolve, draftAt, setValue, llm,
-  register: (key, entry) => fields.set(key, entry),
-  tavilyAvailable: Boolean(settings?.tavily_available),
-  relist,
-});
 
 function bindScrollSpy(sections) {
   stopSpy?.();
@@ -150,7 +154,11 @@ export function render() {
       notice("error", settingsError, { actions: [subtle("Try again", reload)] }));
     return;
   }
-  const ctx = fieldContext();
+  const ctx = {
+    resolve, draftAt, setValue, relist,
+    register: (key, entry) => fields.set(key, entry),
+    tavilyAvailable: settings.tavily_available,
+  };
   let jumpTo = () => {};
   const sections = Object.entries(settings.schema.properties)
     .filter(([key]) => !key.startsWith("$"))
