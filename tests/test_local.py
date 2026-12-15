@@ -3,7 +3,6 @@ import base64
 import itertools
 import json
 import os
-import re
 import struct
 import tempfile
 import unittest
@@ -19,58 +18,14 @@ import opuslib_next as opus
 from stackchan import tools, visemes
 from stackchan.audio import FRAME_BYTES, RATE, SAMPLES
 from stackchan.camera import CAMERA
-from stackchan.local import Local, search as local_search, speaker
+from stackchan.local import Local, search as local_search
 from stackchan.local.sentences import split
 from stackchan.local.speech import kokoro_voice
 from stackchan.local.vad import Endpointer, FRAME_BYTES as VAD_FRAME
 from stackchan.server import make_app
 from stackchan.settings import settings
 from stackchan.tools import HEAD, NATIVE_GESTURES
-from support import make_people, make_prompts
-
-
-def unstamped(text):
-    """What the user said, without the local time the bridge stamps on it."""
-    return re.sub(r"^\[Local time: [^\]]+\]\n", "", text)
-
-
-class FakeSpeech:
-    """Stands in for Qwen3-ASR, Kokoro and ECAPA-TDNN so the pipeline runs without models."""
-
-    def __init__(self):
-        self.transcripts, self.heard, self.spoken = [], [], []
-        # The voiceprint and seconds of speech every utterance gets, and the (PCM bytes, least) asked for.
-        self.voice, self.speech, self.voiceprints = None, 0.5, []
-        self.ready = {}
-        self.cues = [(visemes.REST, SAMPLES * 2)]  # the mouth poses of each sentence's two frames
-
-    async def load(self):
-        pass
-
-    async def transcribe(self, pcm):
-        self.heard.append(len(pcm))
-        return self.transcripts.pop(0), "english"
-
-    async def synthesize(self, text, language, *, mouth_cues=True):
-        self.spoken.append((text, language))
-        return bytes(FRAME_BYTES * 2), self.cues if mouth_cues else []
-
-    async def voiceprint(self, pcm, least=speaker.MIN_SPEECH):
-        self.voiceprints.append((len(pcm), least))
-        return self.voice, self.speech
-
-
-def sse(*deltas, finish="stop"):
-    """One OpenAI-style streamed completion."""
-    chunks = [{"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 0, "model": "test-model",
-               "choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in deltas]
-    chunks[-1]["choices"][0]["finish_reason"] = finish
-    return chunks
-
-
-def call(name, arguments, index=0, *, call_id=None):
-    return {"tool_calls": [{"index": index, "id": call_id or f"call-{name}", "type": "function",
-                            "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+from support import FakeSpeech, call, make_people, make_prompts, sse, unstamped
 
 
 class LocalTest(unittest.IsolatedAsyncioTestCase):
@@ -150,6 +105,13 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("<battery_level>", instructions)
             self.assertNotRegex(facts, r"\d|percent")  # a level the model sees replaces the placeholder
             self.assertIn(previous, facts)
+        self.prompts.file("low-battery").write_text("Custom low-battery prompt with <battery_level>.\n",
+                                                    encoding="utf-8")
+        self.replies.append("I have <battery_level> battery left. Recharge me.")
+        response = await self.client.get("/xiaozhi/battery/5", headers=headers)
+        self.assertEqual(response.status, 200)
+        self.assertTrue(self.requests[-1]["messages"][0]["content"].startswith(
+            "Custom low-battery prompt with <battery_level>."))
         async with self.backend.memory.conn.execute("SELECT COUNT(*) FROM robots") as rows:
             self.assertEqual(await rows.fetchone(), (0,))
 
@@ -575,7 +537,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_home_rows(self):
         rows = {row["label"]: row for row in await self.backend.describe()}
-        self.assertEqual(rows["Mode"]["value"], "Local")
+        self.assertNotIn("Mode", rows)
         model = rows["Language model"]
         self.assertEqual((model["value"], model["note"], model["problem"]), ("test-model", self.base_url, False))
         self.assertEqual((rows["Web search"]["value"], rows["Web search"]["problem"]), ("DuckDuckGo", False))
@@ -589,15 +551,15 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 on_row = {r["label"]: r for r in await started.describe()}
                 self.assertEqual((on_row["Web search"]["value"], on_row["Web search"]["problem"]), ("Tavily", False))
         self.speech.ready["asr"] = 1.04
-        self.assertEqual((await self.backend.describe())[2]["note"], "Loaded in 1.0s")
+        self.assertEqual((await self.backend.describe())[1]["note"], "Loaded in 1.0s")
         asked = self.model_lists
-        self.assertEqual((await self.backend.describe())[1], model)
+        self.assertEqual((await self.backend.describe())[0], model)
         self.assertEqual(self.model_lists, asked)  # the server is asked at most every 10 s, unless the model changes
         with self.saved(model="missing"):
-            model = (await self.backend.describe())[1]
+            model = (await self.backend.describe())[0]
         self.assertEqual((model["note"], model["problem"]), (f"{self.base_url} doesn't list it", True))
         with self.saved(base_url="http://127.0.0.1:9/v1"):
-            model = (await self.backend.describe())[1]
+            model = (await self.backend.describe())[0]
         self.assertEqual((model["note"], model["problem"]), ("No answer from http://127.0.0.1:9/v1", True))
 
     async def test_saved_model_applies_from_the_next_conversation(self):

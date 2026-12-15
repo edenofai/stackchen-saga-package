@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import re
 import time
 
 from aiohttp import ClientError
@@ -11,7 +12,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from openai import APIError
 
 from .. import llm
-from ..battery import LEVEL_PLACEHOLDER, fill_battery_level
+from ..audio import MIC_RATE
 from ..prompts import heard, stamped, with_people
 from ..settings import settings
 from ..status import row
@@ -19,7 +20,7 @@ from ..tools import Toolbox
 from . import agent, search, speaker
 from .sentences import split
 from .speech import model_name
-from .vad import RATE, Endpointer
+from .vad import Endpointer
 
 
 STEPS = 24  # agent graph steps per reply: a summary check, a model call and a tool round each, so about eight calls
@@ -28,15 +29,30 @@ STEPS = 24  # agent graph steps per reply: a summary check, a model call and a t
 SLEEP = 300
 MODEL_CHECK = 10  # seconds Home reuses the server's answer about the model
 
+LEVEL_PLACEHOLDER = "<battery_level>"
+LEVEL_WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+               "sixteen seventeen eighteen nineteen twenty").split()  # the firmware only asks at 20% or less
+NUMBER_WORDS = "|".join([*LEVEL_WORDS, "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+                         "hundred", "thousand", "point", "minus", "negative"])
+PERCENTAGE = re.compile(
+    rf"(?<!\w)(-?\d+(?:[.,]\d+)*|(?:{NUMBER_WORDS})(?:[ -]+(?:and[ -]+)?(?:{NUMBER_WORDS}))*)"
+    r"\s*(?:per ?cent\b|%)", re.IGNORECASE,
+)
+SENTENCE_END = re.compile(r"[!?\n]|\.(?!\d)")
+
+
+def fill_battery_level(level, line):
+    opening = SENTENCE_END.split(line, maxsplit=1)[0]
+    if line.count(LEVEL_PLACEHOLDER) != 1 or LEVEL_PLACEHOLDER not in opening or PERCENTAGE.search(opening):
+        raise ValueError("The reminder must use the battery placeholder once in the opening sentence")
+    return line.replace(LEVEL_PLACEHOLDER, f"{LEVEL_WORDS[level]} percent")
+
 
 def loaded(seconds):
     return None if seconds is None else f"Loaded in {seconds:.1f}s"
 
 
 class Local:
-    mic_rate = RATE  # the endpointer's rate, which Qwen3-ASR also expects
-    visemes = True  # Kokoro times every phoneme, so the robot's mouth can follow the words
-
     def __init__(self, speech, prompts, memory_path, people):
         self.speech, self.prompts, self.memory_path, self.people = speech, prompts, memory_path, people
         self.recorder = speaker.Recorder()
@@ -70,7 +86,7 @@ class Local:
         if pcm is None:
             return None
         vector, speech = await self.speech.voiceprint(pcm, least=speaker.ENROLL_SPEECH)
-        logging.info("Recorded a voice sample: %.1fs of speech in %.1fs of audio", speech, len(pcm) / 2 / RATE)
+        logging.info("Recorded a voice sample: %.1fs of speech in %.1fs of audio", speech, len(pcm) / 2 / MIC_RATE)
         if vector is None:
             raise ValueError(f"StackChan heard {speech:.1f} seconds of speech and needs {speaker.ENROLL_SPEECH:g}. "
                              "Read the whole sentence without stopping.")
@@ -79,12 +95,14 @@ class Local:
     def stop_listening(self):
         self.recorder.stop()
 
-    async def battery_speech(self, instructions, facts, level):
+    async def battery_speech(self, facts, level):
         """Return the line as the model wrote it, placeholder and all, since it comes back as the line to retire.
         The model never sees a percentage: given the level, or a past line with one, it wrote numbers in place of
         the placeholder in up to a third of replies, some of them wrong."""
-        instructions += (f"\nWrite {LEVEL_PLACEHOLDER} exactly once in the opening sentence in place of the whole "
-                         f"battery percentage, including the unit. Example: I only have {LEVEL_PLACEHOLDER} battery left.")
+        self.prompts.reload()
+        instructions = (self.prompts["low-battery"]
+                        + f"\nWrite {LEVEL_PLACEHOLDER} exactly once in the opening sentence in place of the whole "
+                          f"battery percentage, including the unit. Example: I only have {LEVEL_PLACEHOLDER} battery left.")
         async with agent.chat_model(settings.local) as chat:
             reply = await chat.ainvoke([SystemMessage(instructions), HumanMessage(facts)])  # no history or tools
         line = reply.text.strip()
@@ -100,7 +118,7 @@ class Local:
                              "TAVILY_API_KEY is not set in .env" if fallback else None, problem=fallback)
         else:
             search_row = row("Web search", "Disabled")
-        return [row("Mode", "Local"), await self.model_row(),
+        return [await self.model_row(),
                 row("Speech recognition", model_name(settings.speech.asr), loaded(self.speech.ready.get("asr"))),
                 row("Speech synthesis", model_name(settings.speech.tts), loaded(self.speech.ready.get("tts"))),
                 row("Voice recognition", model_name(speaker.MODEL), loaded(self.speech.ready.get("voice"))),
@@ -160,9 +178,9 @@ class Conversation:
         enabled = settings.tools
         lookup = backend.current_search() if enabled.search_web else None
         self.toolbox = Toolbox(device, lookup, enabled=enabled)
-        self.photo = agent.Photo(self.toolbox.ctx)
+        self.photo = agent.Photo(self.toolbox)
         self.system = with_people(backend.prompts["personality"], backend.people.all())
-        self.summary = agent.summarizer(self.chat, backend.prompts["local/memory-summary"])
+        self.summary = agent.summarizer(self.chat, backend.prompts["memory-summary"])
         # A conversation lasts until the robot sleeps, so it survives reconnects and bridge restarts. One message's
         # tool calls run together, though movements and the photo take turns, in order, in the Toolbox.
         self.config = {"configurable": {"thread_id": thread}, "recursion_limit": STEPS}
@@ -217,10 +235,10 @@ class Conversation:
             else:
                 text, language = await self.backend.speech.transcribe(utterance)
                 if not text:
-                    logging.info("Heard no words in %.1fs of audio", len(utterance) / 2 / RATE)
+                    logging.info("Heard no words in %.1fs of audio", len(utterance) / 2 / MIC_RATE)
                     return
                 # The audio length shows how long the turn stayed open, which "First audio" doesn't count.
-                logging.info("Heard (%s, %.1fs of audio, ASR %.2fs): %s", language or "?", len(utterance) / 2 / RATE,
+                logging.info("Heard (%s, %.1fs of audio, ASR %.2fs): %s", language or "?", len(utterance) / 2 / MIC_RATE,
                              time.perf_counter() - heard_at, text)
                 name, sure = await self.recognize(utterance)
             self.toolbox.begin_turn()

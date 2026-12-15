@@ -7,7 +7,7 @@ from aiohttp import ClientSession, web
 from stackchan.admin import Admin
 from stackchan.prompts import HEARD
 from stackchan.server import make_app
-from support import Backend, Listener, make_people, make_prompts
+from support import Backend, make_people, make_prompts
 
 
 PEOPLE = "/admin/api/memory/people"
@@ -21,19 +21,17 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.prompts = make_prompts(self)
         self.people = make_people(self)
-        self.listener = Listener()
-        self.client = await self.serve(self.listener)
-
-    async def serve(self, backend):
+        self.backend = Backend()
         # TestServer enables disconnect cancellation even when the bridge hasn't opted in.
-        runner = web.AppRunner(make_app("robot-secret", backend, Admin(self.prompts, self.people)))
+        runner = web.AppRunner(make_app("robot-secret", self.backend, Admin(self.prompts, self.people)))
         await runner.setup()
         self.addAsyncCleanup(runner.cleanup)
         await web.TCPSite(runner, "127.0.0.1", 0).start()
-        return await self.enterAsyncContext(ClientSession(base_url=f"http://127.0.0.1:{runner.addresses[0][1]}"))
+        self.client = await self.enterAsyncContext(
+            ClientSession(base_url=f"http://127.0.0.1:{runner.addresses[0][1]}"))
 
-    async def api(self, method, path, body=None, client=None):
-        response = await (client or self.client).request(method, path, json=body, headers=AUTH)
+    async def api(self, method, path, body=None):
+        response = await self.client.request(method, path, json=body, headers=AUTH)
         return response.status, await response.json()
 
     async def add(self, name, notes=""):
@@ -42,11 +40,11 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
     async def recording(self, person_id, query=""):
         """A request for a voice sample, handed back once StackChan listens for it."""
         request = asyncio.create_task(self.api("POST", f"{PEOPLE}/{person_id}/voice{query}"))
-        await asyncio.wait_for(self.listener.waiting.wait(), 5)
+        await asyncio.wait_for(self.backend.waiting.wait(), 5)
         return request
 
     async def test_add_edit_delete(self):
-        self.assertEqual(await self.api("GET", PEOPLE), (200, {"people": [], "recording": True}))
+        self.assertEqual(await self.api("GET", PEOPLE), (200, {"people": []}))
         status, body = await self.api("POST", PEOPLE, {"name": " Anna ", "notes": "Jeffrey's sister."})
         self.assertEqual(status, 200)
         anna = body["person"]
@@ -55,7 +53,7 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         status, body = await self.api("POST", PEOPLE, {"name": "Jeffrey"})  # notes may be left out
         self.assertEqual((status, body["person"]["notes"]), (200, ""))
         jeffrey = body["person"]
-        self.assertEqual(await self.api("GET", PEOPLE), (200, {"people": [anna, jeffrey], "recording": True}))
+        self.assertEqual(await self.api("GET", PEOPLE), (200, {"people": [anna, jeffrey]}))
 
         for bad in ({}, {"name": 3}, {"name": "Bo", "notes": None}):
             self.assertEqual(await self.api("POST", PEOPLE, bad),
@@ -85,11 +83,11 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         anna = await self.add("Anna")
         for samples in (1, 2):
             request = await self.recording(anna)
-            self.listener.hear(SAMPLE)
+            self.backend.hear(SAMPLE)
             self.assertEqual(await request, (200, {"samples": samples, "speech": 4.2}))
         self.assertEqual(self.people.voices()[0], ["Anna"])
         request = await self.recording(anna, "?replace=1")  # a new recording's first sample
-        self.listener.hear(SAMPLE)
+        self.backend.hear(SAMPLE)
         self.assertEqual(await request, (200, {"samples": 1, "speech": 4.2}))
         self.assertEqual(self.people.get(anna)["samples"], 1)
 
@@ -97,12 +95,12 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         anna = await self.add("Anna")
         request = await self.recording(anna)
         asleep = "StackChan isn't listening. Wake it, wait for its greeting, then press Record."
-        self.listener.hear(TimeoutError(asleep))
+        self.backend.hear(TimeoutError(asleep))
         self.assertEqual(await request, (504, {"error": asleep}))
 
         too_short = "StackChan heard 1.2 seconds of speech and needs 3. Read the whole sentence without stopping."
         request = await self.recording(anna, "?replace=1")
-        self.listener.hear(ValueError(too_short))
+        self.backend.hear(ValueError(too_short))
         self.assertEqual(await request, (422, {"error": too_short}))
         self.assertEqual(self.people.get(anna)["samples"], 0)
 
@@ -119,34 +117,23 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
     async def test_disconnect_cancels_recording_without_a_stop_request(self):
         anna = await self.add("Anna")
         request = await self.recording(anna)
-        self.addCleanup(self.listener.stop_listening)
+        self.addCleanup(self.backend.stop_listening)
         request.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await request
-        await asyncio.wait([self.listener.heard], timeout=2)
-        self.assertTrue(self.listener.heard.cancelled())
+        await asyncio.wait([self.backend.heard], timeout=2)
+        self.assertTrue(self.backend.heard.cancelled())
         self.assertEqual(self.people.get(anna)["samples"], 0)
 
     async def test_person_deleted_while_listening(self):
         self.assertEqual((await self.api("POST", f"{PEOPLE}/99/voice"))[0], 404)
-        self.assertIsNone(self.listener.heard)  # answered without listening
+        self.assertIsNone(self.backend.heard)  # answered without listening
         anna = await self.add("Anna")
         request = await self.recording(anna)
         self.assertEqual(await self.api("DELETE", f"{PEOPLE}/{anna}"), (200, {}))
-        self.listener.hear(SAMPLE)
+        self.backend.hear(SAMPLE)
         self.assertEqual((await request)[0], 404)
         self.assertEqual(self.people.all(), [])
-
-    async def test_bridge_that_cannot_record(self):
-        bridge = await self.serve(Backend())
-        anna = await self.add("Anna")
-        status, body = await self.api("GET", PEOPLE, client=bridge)
-        self.assertEqual((status, body["recording"], len(body["people"])), (200, False, 1))
-        status, body = await self.api("POST", f"{PEOPLE}/{anna}/voice", client=bridge)
-        self.assertEqual(status, 409)
-        self.assertEqual(body["error"], "Voice recording is unavailable on this bridge.")
-        self.assertNotIn("stopped", body)
-        self.assertEqual(await self.api("DELETE", LISTENING, client=bridge), (200, {}))
 
     async def test_preview_names_the_people(self):
         await self.add("Anna", "Jeffrey's sister.")

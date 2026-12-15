@@ -1,12 +1,11 @@
 // Manage the people StackChan knows. The bridge tells the model whose voice it heard and gives it their notes.
 import { api, failed, get } from "./api.js";
-import { app, h, notice, pageHead, plural, put, showing, toast } from "./ui.js";
+import { app, h, pageHead, plural, put, showing, toast } from "./ui.js";
 import * as voice from "./voice.js";
 
 const API = "/admin/api/memory";
 
 let people = [];
-let recording = false;
 let editing = null;                  // the open form: "new", the id of the person being edited, or null
 let draft = { name: "", notes: "" }; // the form as typed, so it survives a redraw
 let formError = null;                // why the bridge turned the form down
@@ -16,7 +15,7 @@ let confirmBusy = false;
 document.querySelector(".tabs").addEventListener("click", () => { if (!showing("memory")) closeConfirm(); });
 
 export async function load() {
-  ({ people, recording } = await get(`${API}/people`));
+  ({ people } = await get(`${API}/people`));
 }
 
 export function discard() {
@@ -32,7 +31,6 @@ export function render() {
   put(app,
     pageHead("Memory", "Manage the people StackChan recognises and the notes it reads when a conversation starts."),
     h("div", { class: "memory" },
-      recording ? null : notice("info", "Voice recording is unavailable on this bridge.", { alert: false }),
       h("section", { class: "card people-card" },
         h("div", { class: "people-head" },
           h("div", { class: "people-title" },
@@ -75,7 +73,7 @@ function personItem(person) {
           : h("span", { class: "pill" }, "No voice yet")),
       h("div", { class: "person-actions" },
         action("record", person.samples ? "Record again" : "Record voice", () => voice.open(person, refresh),
-               { disabled: !recording, "aria-haspopup": "dialog" }),
+               { "aria-haspopup": "dialog" }),
         action("edit", "Edit", () => openForm(person)),
         action("delete", "Delete", () => remove(person), { class: "btn subtle danger" }))));
 }

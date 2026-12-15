@@ -259,12 +259,11 @@
     "local": {
       "$ref": "#/$defs/Local",
       "description": "A model on an OpenAI-compatible server.",
-      "title": "Local agent"
+      "title": "Language model"
     },
     "speech": {
       "$ref": "#/$defs/Speech",
-      "description": "Qwen3-ASR listens and Kokoro speaks.",
-      "title": "Local speech"
+      "description": "Qwen3-ASR listens and Kokoro speaks."
     },
     "tools": {
       "$ref": "#/$defs/Tools",

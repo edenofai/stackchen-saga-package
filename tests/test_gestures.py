@@ -29,7 +29,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
                 self.device.tools = capabilities
                 specs = {tool.name: tool_schema(tool)["parameters"] for tool in self.toolbox.langchain_tools()}
                 self.assertEqual("turn_head" in specs, HEAD in capabilities)
-                self.assertEqual(specs["express"]["required"], [])
+                self.assertFalse(specs["express"].get("required"))
                 properties = specs["express"]["properties"]
                 if capabilities.intersection(NATIVE_GESTURES.values()):
                     self.assertEqual(properties["gesture"]["enum"], list(NATIVE_GESTURES))
@@ -54,7 +54,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
                     return {"state": next(states)}
 
                 self.device.call_tool.side_effect = gesture
-                head = self.toolbox.ctx.head
+                head = self.toolbox.head
                 head.GESTURE_POLL = 0
                 before = asyncio.get_running_loop().time()
                 async with asyncio.timeout(1):
@@ -76,7 +76,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
                 self.device.rpc.assert_not_awaited()
 
     async def test_native_failure_settles_without_cancelling(self):
-        head = self.toolbox.ctx.head
+        head = self.toolbox.head
         head.GESTURE_POLL, head.HEAD_SETTLE = 0, 0.01
         before = asyncio.get_running_loop().time()
         self.device.call_tool.side_effect = [{"state": "limited"}]  # refused at the start: the model hears why
@@ -109,7 +109,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_native_timeout_cancels_the_gesture(self):
         tool = NATIVE_GESTURES["nod"]
-        head = self.toolbox.ctx.head
+        head = self.toolbox.head
         head.GESTURE_TIMEOUT, head.HEAD_SETTLE = 0.02, 0
         async def silent(tool, **arguments):
             await asyncio.Future()
@@ -137,12 +137,12 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
             return {"state": "done"}
         self.device.call_tool.side_effect = gesture
         self.device.camera = SimpleNamespace(take_photo=AsyncMock(return_value=b"jpeg"))
-        head = self.toolbox.ctx.head
+        head = self.toolbox.head
         head.HEAD_SETTLE = 0.05
         await self.tool("turn_head").ainvoke({"yaw": -20, "pitch": 5})
         still = head.still_at
         await self.tool("take_photo").ainvoke({})
-        self.assertTrue(self.toolbox.ctx.latest_photo)
+        self.assertTrue(self.toolbox.latest_photo)
         self.assertLess(clock(), still)
         result = await self.tool("express").ainvoke(expression("nod"))
         self.assertTrue(result["success"])
@@ -178,7 +178,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.device.rpc.side_effect = look
         self.device.send = AsyncMock(side_effect=face)
         self.device.camera = SimpleNamespace(take_photo=AsyncMock(side_effect=photo))
-        head = self.toolbox.ctx.head
+        head = self.toolbox.head
         head.GESTURE_POLL = head.GESTURE_SETTLE = head.HEAD_SETTLE = 0.01
         calls = [("express", expression("nod", emotion="sad")), ("take_photo", {}),
                  ("turn_head", {"yaw": -20, "pitch": 5}), ("express", expression("shake_head")),

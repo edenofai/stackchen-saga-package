@@ -102,17 +102,10 @@ class Admin:
 
     async def preview(self, request):
         """The system prompt and tools the agent uses with Saga firmware, including the people in Memory."""
-        backend = request.query.get("backend", "local")
-        if backend != "local":
-            return problem(400, "backend must be local")
-        enabled = self.running.tools
-        search = request.query["search"] == "1" if "search" in request.query else enabled.search_web
-        preview_tools = enabled.model_copy(update={"search_web": search})
         self.prompts.reload()
         return web.json_response({
-            "backend": backend, "search": search,
             "system": with_people(self.prompts["personality"], self.people.all()),
-            "tools": tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools),
+            "tools": tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=self.running.tools),
         })
 
     async def read_settings(self, request):
@@ -130,7 +123,7 @@ class Admin:
         if not isinstance(body.get("data"), dict):
             return problem(400, "Send the settings as {\"data\": {...}}")
 
-        # A missing TAVILY_API_KEY doesn't block a save: Local falls back to DuckDuckGo, and Home and Settings say so.
+        # A missing TAVILY_API_KEY doesn't block a save: the bridge falls back to DuckDuckGo, and Home and Settings say so.
         def save(if_match):
             validated = validate(body["data"])
             tag = self.settings_file.save(body["data"], if_match)

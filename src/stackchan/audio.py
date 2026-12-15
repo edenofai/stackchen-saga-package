@@ -7,6 +7,7 @@ import opuslib_next as opus
 
 
 RATE = 24000  # Kokoro's output rate and the robot's speaker rate
+MIC_RATE = 16000  # microphone decode rate for WebRTC VAD, Qwen3-ASR, and ECAPA-TDNN
 # The device decodes whatever frame length the server's hello announces. It keeps two decoded
 # frames ready for the speaker, so 120 ms frames give it 240 ms of cushion when its decoder
 # (a low-priority task) is starved by the face animation, and half as many packets to receive.
@@ -27,13 +28,12 @@ def notification_ogg(pcm):
 
 
 class Audio:
-    def __init__(self, version, mic_rate=RATE):
+    def __init__(self, version):
         if version not in (1, 2, 3):
             raise ValueError("Unsupported XiaoZhi protocol version")
         self.version = version
-        # Opus decodes the 16 kHz microphone stream directly at whatever rate the backend wants.
-        self.decoder = opus.Decoder(mic_rate, 1)
-        self.max_samples = mic_rate * 120 // 1000  # room for Opus's longest (120 ms) packet
+        self.decoder = opus.Decoder(MIC_RATE, 1)
+        self.max_samples = MIC_RATE * 120 // 1000  # room for Opus's longest (120 ms) packet
         self.encoder = opus.Encoder(RATE, 1, "voip")
         self.timestamp = 0
 

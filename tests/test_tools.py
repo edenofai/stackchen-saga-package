@@ -50,7 +50,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_expression_actions_and_lookup_bookkeeping(self):
         toolbox = Toolbox(self.device)
-        toolbox.ctx.looked_up = True
+        toolbox.looked_up = True
         tool = next(tool for tool in toolbox.langchain_tools() if tool.name == "express")
 
         self.assertIn("error", await tool.ainvoke({}))
@@ -60,16 +60,16 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         result = await tool.ainvoke({"gesture": "nod"})
         self.assertEqual(result, {"success": True, "message": express.GESTURE_MESSAGES["nod"]})
         self.device.send.assert_not_awaited()
-        self.assertTrue(toolbox.ctx.looked_up)
-        self.assertEqual(toolbox.ctx.faces, 0)
+        self.assertTrue(toolbox.looked_up)
+        self.assertEqual(toolbox.faces, 0)
 
         result = await tool.ainvoke({"emotion": "neutral", "gesture": "shake_head"})
         self.assertEqual(result, {"sent": "neutral", "success": True,
                                   "message": "Your expression is now neutral. You started shaking your head."})
         self.device.send.assert_awaited_once_with("llm", emotion="neutral")
         self.assertEqual([c.args[0] for c in self.device.call_tool.await_args_list], list(NATIVE_GESTURES.values()))
-        self.assertFalse(toolbox.ctx.looked_up)
-        self.assertEqual(toolbox.ctx.faces, 1)
+        self.assertFalse(toolbox.looked_up)
+        self.assertEqual(toolbox.faces, 1)
 
     async def test_expression_reports_face_when_gesture_fails(self):
         toolbox = Toolbox(self.device)
@@ -152,14 +152,14 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         # Turn 1 succeeds and stores latest_photo.
         first = await photo_tool.ainvoke({})
         self.assertEqual(first, {"success": True, "message": "You captured a new photo."})
-        self.assertTrue(toolbox.ctx.latest_photo.startswith("data:image/jpeg;base64,"))
+        self.assertTrue(toolbox.latest_photo.startswith("data:image/jpeg;base64,"))
 
         # Turn 2 fails: stale Turn 1 photo must be cleared so middleware doesn't attach it to the error.
         toolbox.begin_turn()
         self.device.camera.take_photo.side_effect = TimeoutError()
         failed = await photo_tool.ainvoke({})
         self.assertIn("error", failed)
-        self.assertIsNone(toolbox.ctx.latest_photo)
+        self.assertIsNone(toolbox.latest_photo)
 
 
 if __name__ == "__main__":

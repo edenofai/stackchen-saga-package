@@ -9,10 +9,11 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 
 from .. import llm
-from ..tools import ANSWERED_TOOLS
 
 
 SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keeping the last messages word for word
+# Tools whose results the model must still answer, even when it spoke before calling them.
+ANSWERED_TOOLS = frozenset({"search_web", "take_photo"})
 
 
 @contextlib.asynccontextmanager

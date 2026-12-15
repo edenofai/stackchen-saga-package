@@ -27,9 +27,6 @@ REGISTRY: tuple[ToolEntry, ...] = (
     ToolEntry("take_photo", make_take_photo, device_tool=CAMERA),
 )
 
-# Tools whose results the model must still answer, even when it spoke before calling them.
-ANSWERED_TOOLS: frozenset[str] = frozenset({"search_web", "take_photo"})
-
 # What a fully equipped robot reports; the Admin preview has no connected robot to ask.
 ALL_DEVICE_TOOLS: frozenset[str] = frozenset(
     entry.device_tool for entry in REGISTRY if entry.device_tool is not None
@@ -68,8 +65,8 @@ def tool_specs(*, device_tools: Collection[str], enabled: Tools) -> list[dict]:
     return [tool_schema(t) for t in tools]
 
 
-class Toolbox:
-    """Binds enabled LangChain tools to one robot session."""
+class Toolbox(ToolContext):
+    """Per-session tool state and active LangChain tools for one connected robot."""
 
     def __init__(
         self,
@@ -77,24 +74,16 @@ class Toolbox:
         search: Callable[[str], Awaitable[dict]] | None = None,
         enabled: Tools | None = None,
     ) -> None:
-        self.ctx = ToolContext(device, search)
+        super().__init__(device, search)
         self.enabled = enabled or Tools()
-
-    def begin_turn(self) -> None:
-        self.ctx.begin_turn()
-
-    async def speaking(self) -> None:
-        await self.ctx.speaking()
 
     def langchain_tools(self) -> list[BaseTool]:
         """Active LangChain tools for this session: enabled in settings and supported by the connected robot."""
-        return _build_tools(self.ctx, search=self.ctx.search is not None,
-                           device_tools=self.ctx.device.tools, enabled=self.enabled)
+        return _build_tools(self, search=self.search is not None, device_tools=self.device.tools, enabled=self.enabled)
 
 
 __all__ = [
     "ALL_DEVICE_TOOLS",
-    "ANSWERED_TOOLS",
     "HEAD",
     "HeadController",
     "NATIVE_GESTURES",

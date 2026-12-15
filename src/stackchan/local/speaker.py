@@ -6,7 +6,8 @@ import logging
 import numpy as np
 import webrtcvad
 
-from .vad import FRAME_BYTES, RATE, Endpointer
+from ..audio import MIC_RATE
+from .vad import FRAME_BYTES, Endpointer
 
 
 MODEL = "aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX"  # unit-length 192-value voiceprints
@@ -29,7 +30,7 @@ def speech_only(pcm):
     do not color the voiceprint."""
     vad = webrtcvad.Vad(2)  # as aggressive as the endpointer
     frames = (pcm[start:start + FRAME_BYTES] for start in range(0, len(pcm) - FRAME_BYTES + 1, FRAME_BYTES))
-    voiced = b"".join(frame for frame in frames if vad.is_speech(frame, RATE))
+    voiced = b"".join(frame for frame in frames if vad.is_speech(frame, MIC_RATE))
     return np.frombuffer(voiced, "<i2").astype(np.float32) / 32768
 
 

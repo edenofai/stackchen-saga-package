@@ -151,7 +151,7 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
     def device(self):
         socket = Socket()
         hello = {"version": 3, "features": {"saga_viseme_v1": True}}
-        return Device(socket, hello, "http://bridge/xiaozhi/vision", visemes=True), socket
+        return Device(socket, hello, "http://bridge/xiaozhi/vision"), socket
 
     @staticmethod
     def words(socket):
@@ -190,7 +190,6 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_robot_without_lip_sync_gets_plain_opus(self):
         socket = Socket()
-        device = Device(socket, {"version": 3, "features": {"mcp": True}}, "http://bridge/xiaozhi/vision",
-                        visemes=True)
+        device = Device(socket, {"version": 3, "features": {"mcp": True}}, "http://bridge/xiaozhi/vision")
         await device.play(bytes(FRAME_BYTES), cues=[(OO, SAMPLES)])
         self.assertEqual(len(opus.Decoder(RATE, 1).decode(socket.packets[0][4:], SAMPLES)), FRAME_BYTES)

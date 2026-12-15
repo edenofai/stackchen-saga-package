@@ -19,13 +19,15 @@ class Prompt:
 REGISTRY = {prompt.name: prompt for prompt in [
     Prompt("personality", "Personality",
            "Who StackChan is and how it behaves. This text opens the system prompt."),
-    Prompt("local/memory-summary", "Memory summary",
+    Prompt("memory-summary", "Memory summary",
            "Rewrites older turns as a summary once a conversation grows long. {messages} is replaced by the "
            "turns to summarize.", ("messages",)),
-    Prompt("system/low-battery", "Low battery",
-           "The spoken complaint when StackChan needs charging. Gets the battery percentage and previous line.",
+    Prompt("low-battery", "Low battery",
+           "The spoken complaint when StackChan needs charging. Receives the previous line; <battery_level> is "
+           "filled in with the measured percentage before speaking.",
            takes_effect="for the next reminder"),
 ]}
+LEGACY_PATHS = {"memory-summary": "local/memory-summary", "low-battery": "system/low-battery"}
 
 
 class PromptError(Exception):
@@ -93,14 +95,24 @@ class Prompts:
     def file(self, name):
         return self.folder / f"{name}.md"
 
+    def _source(self, name):
+        """Prefer the flat prompt file, falling back to its older nested path when reading an older folder."""
+        path = self.file(name)
+        if not path.exists() and (legacy := LEGACY_PATHS.get(name)):
+            fallback = self.folder / f"{legacy}.md"
+            if fallback.exists():
+                return fallback
+        return path
+
     def read(self, name):
         """The file's text, held to the same checks as the page's edits."""
+        path = self._source(name)
         try:
-            text = self.file(name).read_text(encoding="utf-8").strip()
+            text = path.read_text(encoding="utf-8").strip()
         except OSError as exc:
-            raise PromptError(f"Cannot read prompt {self.file(name)}: {exc.strerror}.") from None
+            raise PromptError(f"Cannot read prompt {path}: {exc.strerror}.") from None
         if errors := check(REGISTRY[name], text):
-            raise PromptError(f"Cannot use prompt {self.file(name)}. {' '.join(errors)}")
+            raise PromptError(f"Cannot use prompt {path}. {' '.join(errors)}")
         return text
 
     def reload(self):

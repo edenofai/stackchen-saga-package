@@ -2,7 +2,6 @@
    Loaded after style.css and settings.css; the form borrows settings .field rules and the header borrows .meta-pill. */
 
 .memory { max-width: 880px; padding-bottom: 48px; }
-.notice.info { background: var(--info-soft); color: var(--info); border-color: color-mix(in srgb, var(--info) 28%, transparent); }
 body.modal-open { overflow: hidden; }
 
 /* ---------- people card & header ---------- */

@@ -1,4 +1,4 @@
-"""Local mode's search_web: DuckDuckGo by default, or Tavily with TAVILY_API_KEY."""
+"""Web search for search_web: DuckDuckGo by default, or Tavily with TAVILY_API_KEY."""
 
 import logging
 import os

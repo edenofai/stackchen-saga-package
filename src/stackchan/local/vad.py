@@ -4,10 +4,10 @@ from collections import deque
 
 import webrtcvad
 
+from ..audio import MIC_RATE
 
-RATE = 16000
 FRAME_MS = 30  # WebRTC VAD takes 10, 20 or 30 ms frames
-FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
+FRAME_BYTES = MIC_RATE * FRAME_MS // 1000 * 2
 
 
 class Endpointer:
@@ -15,7 +15,7 @@ class Endpointer:
         self.vad = webrtcvad.Vad(aggressiveness)  # 0-3; 3 filters out the most non-speech
         self.start_frames = start_ms // FRAME_MS
         self.end_frames = end_ms // FRAME_MS
-        self.max_bytes = max_s * RATE * 2
+        self.max_bytes = max_s * MIC_RATE * 2
         self.preroll = deque(maxlen=preroll_ms // FRAME_MS)
         self.reset()
 
@@ -37,12 +37,12 @@ class Endpointer:
                 self.speech.extend(frame)
             elif not self.speech:
                 self.preroll.append(frame)
-                self.voiced = self.voiced + 1 if self.vad.is_speech(frame, RATE) else 0
+                self.voiced = self.voiced + 1 if self.vad.is_speech(frame, MIC_RATE) else 0
                 if self.voiced >= self.start_frames:
                     self.speech.extend(b"".join(self.preroll))
             else:
                 self.speech.extend(frame)
-                self.silent = 0 if self.vad.is_speech(frame, RATE) else self.silent + 1
+                self.silent = 0 if self.vad.is_speech(frame, MIC_RATE) else self.silent + 1
                 if self.silent >= self.end_frames:
                     return self.flush()
             if len(self.speech) >= self.max_bytes:

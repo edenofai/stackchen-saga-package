@@ -44,15 +44,15 @@ class Device:
     # After "tts start" the device discards audio until its main loop has switched to speaking.
     SETTLE = 0.15
 
-    def __init__(self, ws, hello, vision_url, mic_rate=RATE, device_id=None, visemes=False):
+    def __init__(self, ws, hello, vision_url, device_id=None):
         self.ws = ws
         self.id = device_id or "stackchan"  # XiaoZhi firmware sends its MAC address as Device-Id
         self.session_id = uuid.uuid4().hex
-        self.audio = Audio(hello["version"], mic_rate)
+        self.audio = Audio(hello["version"])
         self.timezone = parse_timezone(hello.get("timezone"))
         self.has_mcp = hello.get("features", {}).get("mcp", False)
-        # Lip-sync: the backend has mouth cues to send and this robot's firmware asked for them.
-        self.visemes = visemes and hello.get("features", {}).get("saga_viseme_v1") is True
+        # Lip-sync: enabled whenever this robot's firmware asks for mouth cues.
+        self.visemes = hello.get("features", {}).get("saga_viseme_v1") is True
         self.camera = Camera(f"{vision_url}/{self.session_id}")
         self.tools = set()
         self.discovered = asyncio.Event()  # set once discover() is done, whatever it found

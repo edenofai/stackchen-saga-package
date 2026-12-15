@@ -73,10 +73,8 @@ def handle_device_errors(fn: Callable[..., Awaitable[dict]]) -> Callable[..., Aw
 
 
 def tool_schema(t: BaseTool) -> dict:
-    """Export a LangChain tool in the OpenAI function schema shape for the Admin preview."""
+    """Export a LangChain tool in the shape the Admin preview displays."""
     spec = convert_to_openai_function(t)
     params = dict(spec.get("parameters", {"type": "object", "properties": {}}))
     params.setdefault("properties", {})
-    params["required"] = list(params.get("required", []))
-    params["additionalProperties"] = False
     return {"name": spec["name"], "description": spec["description"], "parameters": params}

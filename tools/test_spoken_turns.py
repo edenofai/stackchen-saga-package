@@ -1,4 +1,4 @@
-"""Check Local turn decisions using macOS speech and a simulated robot on one WebSocket."""
+"""Check turn decisions using macOS speech and a simulated robot on one WebSocket."""
 
 import argparse
 import asyncio
@@ -15,9 +15,9 @@ import opuslib_next as opus
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
+from stackchan.audio import MIC_RATE
 from stackchan.local import Local, Speech
 from stackchan.local.backend import Conversation
-from stackchan.local.vad import RATE as MIC_RATE
 from stackchan.memory import People
 from stackchan.prompts import Prompts
 from stackchan.server import make_app
@@ -35,7 +35,7 @@ CASES = (
 )
 MIC_SAMPLES = MIC_RATE * 60 // 1000  # 60 ms Opus frames, as the robot sends
 LEAD_MS = 300
-TAIL_MS = 1400  # longer than the Local endpointer's closing silence
+TAIL_MS = 1400  # longer than the endpointer's closing silence
 
 
 def speech_clip(text, path, voice):

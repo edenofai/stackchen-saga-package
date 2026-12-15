@@ -9,10 +9,10 @@ from pathlib import Path
 import numpy as np
 
 from .. import visemes
+from ..audio import MIC_RATE
 from ..settings import settings
 from . import speaker
 from .sentences import HAN
-from .vad import RATE as MIC_RATE
 
 
 def model_name(repo):

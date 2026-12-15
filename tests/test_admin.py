@@ -78,7 +78,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         logger.info("Heard (english): hello")
         status, body, _ = await self.api("GET", "/admin/api/status")
         self.assertEqual(status, 200)
-        self.assertEqual(body["bridge"], [row("Mode", "Test")])  # settings.json gets a row only when it needs one
+        self.assertEqual(body["bridge"], [row("Language model", "test-model")])  # settings.json gets a row only when it needs one
         self.assertEqual(body["robots"], [])
         self.assertLessEqual(body["started"], body["now"])
         self.assertEqual([(line["level"], line["text"]) for line in body["log"]], [("info", "Heard (english): hello")])
@@ -107,7 +107,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         status, body, _ = await self.api("GET", "/admin/api/prompts")
         self.assertEqual(status, 200)
         catalog = {entry["name"]: entry for entry in body["prompts"]}
-        self.assertEqual(list(catalog), ["personality", "local/memory-summary", "system/low-battery"])
+        self.assertEqual(list(catalog), ["personality", "memory-summary", "low-battery"])
         personality = catalog["personality"]
         self.assertEqual((personality["text"], personality["file"]), ("Test prompt", "personality.md"))
 
@@ -119,31 +119,29 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.prompts["personality"], "Be brief.")
         self.assertEqual((await self.api("PUT", path, {"text": "Again."}, personality["etag"]))[0], 412)
 
-        summary = catalog["local/memory-summary"]
-        status, body, _ = await self.api("PUT", "/admin/api/prompts/local/memory-summary",
+        summary = catalog["memory-summary"]
+        status, body, _ = await self.api("PUT", "/admin/api/prompts/memory-summary",
                                          {"text": "Summarize."}, summary["etag"])
         self.assertEqual(status, 400)
-        self.assertEqual(body["errors"], [{"path": "local/memory-summary",
+        self.assertEqual(body["errors"], [{"path": "memory-summary",
                                            "message": "Keep {messages}: StackChan fills it in."}])
         self.assertEqual((await self.api("PUT", "/admin/api/prompts/tools/show_emotion", {"text": "x"}, '"x"'))[0], 404)
         self.assertEqual((await self.api("PUT", path, {"words": "x"}, etag))[0], 400)
 
-    async def test_preview_lists_local_tools_and_allows_search_override(self):
+    async def test_preview_lists_active_prompt_and_tools(self):
         path = "/admin/api/preview"
         with mock.patch.dict(os.environ, {"TAVILY_API_KEY": ""}):
-            status, local, _ = await self.api("GET", path)
+            status, preview, _ = await self.api("GET", path)
         self.assertEqual(status, 200)
-        self.assertEqual(local["backend"], "local")
-        self.assertTrue(local["search"])
-        self.assertEqual(local["system"], self.prompts["personality"])
-        self.assertEqual([tool["name"] for tool in local["tools"]],
+        self.assertEqual(set(preview), {"system", "tools"})
+        self.assertEqual(preview["system"], self.prompts["personality"])
+        self.assertEqual([tool["name"] for tool in preview["tools"]],
                          ["express", "sleep", "search_web", "turn_head", "take_photo", "speak", "stay_quiet"])
-        self.assertTrue(all(tool["description"].strip() for tool in local["tools"]))
-        _, quiet, _ = await self.api("GET", f"{path}?backend=local&search=0")
-        self.assertFalse(quiet["search"])
-        self.assertEqual(quiet["system"], local["system"])
+        self.assertTrue(all(tool["description"].strip() for tool in preview["tools"]))
+        self.running.tools = self.running.tools.model_copy(update={"search_web": False})
+        _, quiet, _ = await self.api("GET", path)
+        self.assertEqual(quiet["system"], preview["system"])
         self.assertNotIn("search_web", [tool["name"] for tool in quiet["tools"]])
-        self.assertEqual((await self.api("GET", f"{path}?backend=other"))[0], 400)
 
     async def test_edit_settings(self):
         status, body, etag = await self.api("GET", "/admin/api/settings")
@@ -226,7 +224,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(expression["gesture"]["enum"], ["nod", "shake_head"])
 
     async def test_missing_tavily_key_does_not_block_saves(self):
-        """Without TAVILY_API_KEY, Local searches with DuckDuckGo and Home says so; saving settings still works."""
+        """Without TAVILY_API_KEY, the bridge searches with DuckDuckGo and Home says so; saving settings still works."""
         path = "/admin/api/settings"
         with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
             _, body, tag = await self.api("GET", path)
@@ -279,7 +277,7 @@ class StartupLinesTest(unittest.IsolatedAsyncioTestCase):
             await client.close()
             announce(row("Language model", "qwen", "No answer from http://127.0.0.1:9/v1", problem=True))
         self.assertEqual([line for line in logs.output if ":root:" in line],  # asyncio notes the server closing
-                         ["INFO:root:Mode: Test",
+                         ["INFO:root:Language model: test-model",
                           "WARNING:root:Language model: qwen — No answer from http://127.0.0.1:9/v1"])
 
 

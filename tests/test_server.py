@@ -5,7 +5,7 @@ from unittest import mock
 from aiohttp import WSCloseCode, WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
-from stackchan.audio import Audio, FRAME_BYTES, FRAME_MS
+from stackchan.audio import Audio, FRAME_BYTES, FRAME_MS, MIC_RATE
 from stackchan.camera import CAMERA
 from stackchan.device import Device
 from stackchan.server import make_app
@@ -53,8 +53,7 @@ class DeviceTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(version=version):
                 codec = Audio(version)
                 packet = codec.encode(bytes(FRAME_BYTES))
-                self.assertEqual(len(codec.decode(packet)), FRAME_BYTES)
-                self.assertEqual(len(Audio(version, 16000).decode(packet)), FRAME_MS * 16 * 2)
+                self.assertEqual(len(codec.decode(packet)), FRAME_MS * MIC_RATE // 1000 * 2)
 
     async def test_discovery_follows_tool_pages(self):
         device = Device(mock.AsyncMock(), {"version": 3, "features": {"mcp": True}}, "http://bridge/vision")

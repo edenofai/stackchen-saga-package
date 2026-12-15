@@ -13,8 +13,8 @@ from .status import Robots, announce
 
 
 def make_app(token, backend, admin=None):
-    """backend provides mic_rate, visemes (whether it sends lip-sync cues), prompts, and async start(), stop(),
-    session(device), describe() and battery_speech(instructions, facts, level). admin adds /admin."""
+    """backend provides async start(), stop(), session(device), describe(), and
+    battery_speech(facts, level). admin adds /admin."""
     cameras = {}
     robots = Robots()
     active = {}
@@ -48,7 +48,6 @@ def make_app(token, backend, admin=None):
         preparing.add(robot)
         activity = device.active_at if device else None
         try:
-            backend.prompts.reload()
             band = 5 if level <= 5 else 10 if level <= 10 else 20
             last, last_band, retire, last_line = reminders.get(robot, (-1, None, None, None))
             # Older firmware sends only the level, so treat requests in the same band as retries.
@@ -58,7 +57,7 @@ def make_app(token, backend, admin=None):
             retire_line = retire or ("(first reminder)" if number == 0 else "(unavailable)")
             facts = f"Previous line to retire: {retire_line}"
             async with asyncio.timeout(45):
-                line, pcm = await backend.battery_speech(backend.prompts["system/low-battery"], facts, level)
+                line, pcm = await backend.battery_speech(facts, level)
                 audio = await asyncio.to_thread(notification_ogg, pcm)
             if active.get(robot) is not device or busy() or (device and device.active_at != activity):
                 raise web.HTTPConflict()
@@ -99,8 +98,7 @@ def make_app(token, backend, admin=None):
             # Some device WebSocket clients omit the nondefault port from Host.
             host, port, *_ = request.transport.get_extra_info("sockname")
             vision_url = URL.build(scheme="http", host=host, port=port, path="/xiaozhi/vision")
-            device = Device(ws, hello, str(vision_url), backend.mic_rate, request.headers.get("Device-Id"),
-                            backend.visemes)
+            device = Device(ws, hello, str(vision_url), request.headers.get("Device-Id"))
             cameras[device.session_id] = device.camera
             active[device.id] = device
             robots.connected(device)

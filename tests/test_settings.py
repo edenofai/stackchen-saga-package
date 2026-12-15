@@ -163,11 +163,11 @@ class PromptsTest(unittest.TestCase):
 
     def test_save_validates_and_checks_the_etag(self):
         prompts = make_prompts(self)
-        summary = prompts["local/memory-summary"]
+        summary = prompts["memory-summary"]
         with self.assertRaisesRegex(Invalid, r"Keep \{messages\}"):
-            prompts.save("local/memory-summary", "Summarize.", etag(summary))
+            prompts.save("memory-summary", "Summarize.", etag(summary))
         with self.assertRaisesRegex(Invalid, "literal brace"):
-            prompts.save("local/memory-summary", "Use {braces} here.\n{messages}", etag(summary))
+            prompts.save("memory-summary", "Use {braces} here.\n{messages}", etag(summary))
         with self.assertRaisesRegex(Invalid, "Write something"):
             prompts.save("personality", "  \n", etag(prompts["personality"]))
         with self.assertRaises(Conflict):
@@ -176,8 +176,8 @@ class PromptsTest(unittest.TestCase):
         prompts.save("personality", "Say {hi} like this.\r\n", etag(prompts["personality"]))
         self.assertEqual(prompts.file("personality").read_text(encoding="utf-8"), "Say {hi} like this.\n")
         self.assertEqual(prompts["personality"], "Say {hi} like this.")
-        prompts.save("local/memory-summary", "Write {{notes}}:\n{messages}", etag(summary))
-        self.assertEqual(prompts["local/memory-summary"].format(messages="hi"), "Write {notes}:\nhi")
+        prompts.save("memory-summary", "Write {{notes}}:\n{messages}", etag(summary))
+        self.assertEqual(prompts["memory-summary"].format(messages="hi"), "Write {notes}:\nhi")
 
     def test_reload_keeps_a_deleted_prompt(self):
         prompts = make_prompts(self)
@@ -188,7 +188,7 @@ class PromptsTest(unittest.TestCase):
 
     def test_hand_edits_meet_the_same_checks(self):
         prompts = make_prompts(self)
-        name, before = "local/memory-summary", prompts["local/memory-summary"]
+        name, before = "memory-summary", prompts["memory-summary"]
         prompts.file(name).write_text(before.replace("{messages}", "{turns}"), encoding="utf-8")
         with self.assertLogs(level="WARNING") as logs:
             prompts.reload()
@@ -199,6 +199,20 @@ class PromptsTest(unittest.TestCase):
         # The page shows the text in use, and saving over the broken file works.
         prompts.save(name, before, etag(prompts[name]))
         self.assertEqual(prompts.file(name).read_text(encoding="utf-8"), before + "\n")
+
+    def test_legacy_nested_prompt_files_still_load_and_save_flat(self):
+        folder = temp_folder(self) / "prompts"
+        (folder / "local").mkdir(parents=True)
+        (folder / "system").mkdir(parents=True)
+        (folder / "personality.md").write_text("Custom persona.\n", encoding="utf-8")
+        (folder / "local/memory-summary.md").write_text("Old summary:\n{messages}\n", encoding="utf-8")
+        (folder / "system/low-battery.md").write_text("Old battery <battery_level>.\n", encoding="utf-8")
+        prompts = Prompts(folder)
+        self.assertEqual(prompts["memory-summary"], "Old summary:\n{messages}")
+        self.assertEqual(prompts["low-battery"], "Old battery <battery_level>.")
+        prompts.save("memory-summary", "New summary:\n{messages}", etag(prompts["memory-summary"]))
+        self.assertEqual((folder / "memory-summary.md").read_text(encoding="utf-8"), "New summary:\n{messages}\n")
+        self.assertEqual(Prompts(folder)["memory-summary"], "New summary:\n{messages}")
 
 
 if __name__ == "__main__":

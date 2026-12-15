@@ -9,7 +9,6 @@ let prompts = [];   // catalog entries from the bridge
 let drafts = {};    // prompt name -> unsaved text, only while it differs from the saved text
 let notices = {};   // prompt name -> what its draft's last save said, shown whenever its editor opens
 let selected = localStorage.getItem(PROMPT_KEY);
-let previewSearch = null;
 
 const findPrompt = (name) => prompts.find((p) => p.name === name);
 const draftOf = (prompt) => drafts[prompt.name] ?? prompt.text;
@@ -156,10 +155,9 @@ async function reloadPrompt(name) {
 
 async function renderPreview() {
   const pane = document.getElementById("pane");
-  const query = previewSearch === null ? "" : `?search=${previewSearch ? "1" : "0"}`;
   let data;
   try {
-    data = await get(`/admin/api/preview${query}`);
+    data = await get("/admin/api/preview");
   } catch (error) { failed(error); return; }
   if (selected !== PREVIEW) return;  // the user moved on while it loaded
 
@@ -167,13 +165,6 @@ async function renderPreview() {
   put(pane,
     h("h2", {}, "System Prompt and Tools"),
     h("p", { class: "desc" }, "In a live conversation, head and camera tools depend on the robot’s capabilities."),
-    h("div", { class: "controls" },
-      h("label", { class: "check" },
-        h("input", { type: "checkbox", checked: data.search, onchange: (event) => {
-          previewSearch = event.target.checked;
-          renderPreview();
-        } }),
-        "With web search")),
     h("div", { class: "pane-body" },
       unsaved ? notice("warn", `${plural(unsaved, "unsaved prompt")} not shown. Save to include `
         + `${unsaved === 1 ? "it" : "them"}.`, { alert: false }) : null,

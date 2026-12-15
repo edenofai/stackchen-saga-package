@@ -8,13 +8,13 @@ import httpx
 import numpy as np
 from langchain_openai import ChatOpenAI
 
+from stackchan.audio import MIC_RATE
 from stackchan.device import Device
 from stackchan.local import Local, speaker
 from stackchan.local.backend import Conversation
-from stackchan.local.vad import FRAME_BYTES as VAD_FRAME, RATE as MIC_RATE
+from stackchan.local.vad import FRAME_BYTES as VAD_FRAME
 from stackchan.prompts import HEARD, heard, with_people
-from support import make_people, make_prompts
-from test_local import FakeSpeech, sse
+from support import FakeSpeech, make_people, make_prompts, sse
 
 
 def unit(*values):

@@ -1,4 +1,4 @@
-"""Return the words StackChan should say on the Local backend."""
+"""Return the words StackChan should say aloud."""
 
 from typing import Annotated
 

@@ -73,7 +73,7 @@ uv run --locked --env-file .env stackchan
 
 The first start downloads any missing speech models to `models/` and warms them up. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16) · [ECAPA-TDNN voice weights](https://huggingface.co/aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX)
 
-Open **Settings → Local agent** in the [console](#chapter-5-tune-adam) to point the bridge at your model server.
+Open **Settings → Language model** in the [console](#chapter-5-tune-adam) to point the bridge at your model server.
 
 - **Base URL & Model:** Start your server and enter its OpenAI-compatible `/v1` address — for example, `http://127.0.0.1:1234/v1` for LM Studio (from its **Developer** tab) or `http://127.0.0.1:11434/v1` for Ollama. **Model** lists what the server exposes; pick one with tool use, plus vision for camera questions. If the server needs an API key, set `LLM_API_KEY` in `.env`. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
 - **Reasoning:** Controls how much the model thinks before replying. `low` (default) reliably triggers tools like nodding for about 2 s extra per reply; `none` is fastest but often only says it nodded; choose `not supported` if the server or model rejects `reasoning_effort`.
@@ -122,13 +122,13 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 
   ![StackChan Home showing example robot status, bridge configuration, and log entries.](docs/screenshots/console-home.webp)
 
-- **Prompts** edits **Personality**, **Low battery**, and **Memory summary**. The default personality names the robot Adam. You can also edit the Markdown files in `prompts/` directly. Low-battery edits apply to the next reminder. Other edits apply from the next conversation. Under **Review**, select **Full system prompt** to inspect the read-only **System Prompt and Tools** preview with or without web search. Tool instructions live in code. The bridge validates prompt files at startup and keeps the last valid text if a live edit breaks one. [Default personality prompt](prompts/personality.md)
+- **Prompts** edits **Personality**, **Low battery**, and **Memory summary**. The default personality names the robot Adam. You can also edit the Markdown files in `prompts/` directly. Low-battery edits apply to the next reminder. Other edits apply from the next conversation. Under **Review**, select **Full system prompt** to inspect the read-only **System Prompt and Tools** preview. Tool instructions live in code. The bridge validates prompt files at startup and keeps the last valid text if a live edit breaks one. [Default personality prompt](prompts/personality.md)
 
   ![StackChan console with the Personality editor open and the Full system prompt option under Review.](docs/screenshots/console-prompts.webp)
 
 - **Memory** lists the people Adam knows. The bridge adds each person’s name and notes to the system prompt from the next conversation. Wake Adam, wait for his greeting, then press **Record** for each of the five sentences and read it aloud in any language. He stays quiet while his microphone records. Each sample stops when you pause and shows how many seconds of speech it captured. You can retry or skip a sentence that fails. The first new sample replaces the old voiceprint when you record again.
 
-- **Settings** edits `settings.json`: the server address, Local model server URL, models, per-language voices, reasoning effort, **Web search** (DuckDuckGo by default; Tavily requires `TAVILY_API_KEY` in `.env` and is disabled without it), **Show speech bubble** under **Local speech** (off by default), and individual **Tools** toggles. Robot timings and head limits stay in code. Saved settings apply from the next conversation; server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
+- **Settings** edits `settings.json`: the server address, model server URL, models, per-language voices, reasoning effort, **Web search** (DuckDuckGo by default; Tavily requires `TAVILY_API_KEY` in `.env` and is disabled without it), **Show speech bubble** under **Speech** (off by default), and individual **Tools** toggles. Robot timings and head limits stay in code. Saved settings apply from the next conversation; server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)
 
@@ -152,7 +152,7 @@ Run the bridge tests on an Apple Silicon Mac without a robot, models, or API cre
 uv run --locked python -m unittest discover -s tests -v
 ```
 
-Test `stay_quiet()` and `speak()` end to end on macOS (requires the configured Local model server, `say`, and `ffmpeg`):
+Test `stay_quiet()` and `speak()` end to end on macOS (requires the configured model server, `say`, and `ffmpeg`):
 
 ```sh
 uv run --locked --env-file .env python tools/test_spoken_turns.py

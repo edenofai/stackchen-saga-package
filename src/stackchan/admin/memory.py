@@ -16,7 +16,6 @@ class Memory:
 
     def register(self, app, authorize, backend):
         self.backend = backend
-        self.records = hasattr(backend, "voice_sample")
         app.router.add_get(BASE + "/people", authorize(self.list_people))
         app.router.add_post(BASE + "/people", authorize(self.save))
         app.router.add_put(PERSON, authorize(self.save))
@@ -25,7 +24,7 @@ class Memory:
         app.router.add_delete(BASE + "/listening", authorize(self.stop_listening))
 
     async def list_people(self, request):
-        return web.json_response({"people": self.people.all(), "recording": self.records})
+        return web.json_response({"people": self.people.all()})
 
     async def save(self, request):
         """Add someone, or edit the person the path names, from the page's {"name", "notes"}."""
@@ -51,8 +50,6 @@ class Memory:
         """Record the sentence the page shows, read aloud to a robot, as a sample of this person's voice. ?replace=1
         starts their voice over from it, so a new recording drops the old voice only once it has a sample."""
         person_id = int(request.match_info["id"])
-        if not self.records:
-            return problem(409, "Voice recording is unavailable on this bridge.")
         if self.people.get(person_id) is None:
             return problem(404, GONE)
         try:
@@ -70,6 +67,5 @@ class Memory:
         return web.json_response({"samples": samples, "speech": round(speech, 1)})
 
     async def stop_listening(self, request):
-        if self.records:
-            self.backend.stop_listening()
+        self.backend.stop_listening()
         return web.json_response({})

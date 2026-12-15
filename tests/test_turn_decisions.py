@@ -12,8 +12,7 @@ from stackchan.device import Device
 from stackchan.local.backend import Conversation
 from stackchan.local.vad import FRAME_BYTES as VAD_FRAME
 from stackchan.tools import NATIVE_GESTURES
-from support import make_people, make_prompts
-from test_local import FakeSpeech, call, sse, unstamped
+from support import FakeSpeech, call, make_people, make_prompts, sse, unstamped
 
 
 class LocalTurnTest(unittest.IsolatedAsyncioTestCase):
