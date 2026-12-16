@@ -9,9 +9,9 @@ from unittest import mock
 import numpy as np
 import opuslib_next as opus
 
-from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES, wav_bytes
+from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES
 from stackchan.device import Device
-from stackchan.local.speech import FISH_GAIN, PREVIEW_TEXT, Speech, local_model
+from stackchan.local.speech import FISH_GAIN, PREVIEW_TEXT, Speech, VoiceReferenceError, local_model
 from stackchan.settings import FISH_MODEL, TTS_MODELS, settings
 from stackchan.visemes import (AFTER, AH, BEFORE, CLOSED, EARLY, EE, GLIDES, NARROW, OO, REST, SCHWA, SLOT, SOUNDS,
                                UNIT, frame, runs)
@@ -98,6 +98,7 @@ class SynthesisTest(unittest.TestCase):
         speech = Speech(ROOT)
         self.addCleanup(speech.pool.shutdown)
         speech.tts = mock.Mock(vocab=VOCAB)
+        speech.tts_model = settings.speech.tts
         speech.tts._get_pipeline.return_value.return_value = parts
         mlx = SimpleNamespace(core=mock.Mock())
         with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx.core}), self.assertLogs(level="WARNING"):
@@ -157,6 +158,7 @@ class FishSynthesisTest(unittest.TestCase):
         self.speech = Speech(temp_folder(self))
         self.addCleanup(self.speech.pool.shutdown)
         self.fish = self.speech.tts = FakeFish()
+        self.speech.tts_model = FISH_MODEL
         core = SimpleNamespace(array=np.asarray, eval=mock.Mock(), clear_cache=mock.Mock())
         # Restoring all of sys.modules would unload native SciPy modules imported during synthesis.
         for name, module in (("mlx", SimpleNamespace(core=core)), ("mlx.core", core)):
@@ -166,6 +168,7 @@ class FishSynthesisTest(unittest.TestCase):
                 self.addCleanup(sys.modules.pop, name)
             sys.modules[name] = module
         self.enterContext(mock.patch.object(settings.speech, "fish_voice", "sample"))
+        self.enterContext(mock.patch.object(settings.speech, "tts", FISH_MODEL))
         self.speech.voices.mkdir()
         self.wav = self.speech.voices / "sample.wav"
         self.txt = self.speech.voices / "sample.txt"
@@ -201,7 +204,7 @@ class FishSynthesisTest(unittest.TestCase):
     def test_unusable_reference_keeps_speaking_with_default_voice(self):
         self.speech._synthesize("Before.", "english")
         self.assertEqual(self.fish.prompts[-1][0], ["Reference transcript."])
-        for file, bad in ((self.txt, b"\xff"), (self.wav, b"bad audio"), (self.wav, None)):
+        for file, bad in ((self.txt, b"\xff"), (self.txt, b"\n"), (self.wav, b"bad audio"), (self.wav, None)):
             with self.subTest(file=file.name, data=bad), self.assertLogs(level="WARNING"):
                 if bad is None:
                     file.unlink()
@@ -210,6 +213,9 @@ class FishSynthesisTest(unittest.TestCase):
                 pcm, _ = self.speech._synthesize("Fallback.", "english")
                 self.assertTrue(pcm)
                 self.assertEqual(self.fish.prompts[-1], ([], []))
+                with self.assertRaises(VoiceReferenceError):
+                    self.speech._preview(FISH_MODEL, "sample")
+                self.assertEqual(self.fish.texts[-1], "Fallback.")
             self.txt.write_text("Restored.", encoding="utf-8")
 
     def test_error_restores_reference_hook(self):
@@ -252,18 +258,15 @@ class FishSynthesisTest(unittest.TestCase):
             load_events.append(path)
             return loaded_fish if "fish" in path else reloaded_kokoro
 
-        tts_mod = SimpleNamespace(load=fake_load)
-        mlx_audio = SimpleNamespace(tts=tts_mod)
-        for name, mod in (("mlx_audio.tts", tts_mod),):
-            if name in sys.modules:
-                self.addCleanup(sys.modules.__setitem__, name, sys.modules[name])
-            else:
-                self.addCleanup(sys.modules.pop, name)
-            sys.modules[name] = mod
+        tts_module = "mlx_audio.tts"
+        if tts_module in sys.modules:
+            self.addCleanup(sys.modules.__setitem__, tts_module, sys.modules[tts_module])
+        else:
+            self.addCleanup(sys.modules.pop, tts_module)
+        sys.modules[tts_module] = SimpleNamespace(load=fake_load)
 
         with (mock.patch("stackchan.local.speech.local_model", side_effect=lambda repo, root: root / repo.split("/")[-1]),
-              mock.patch.object(settings.speech, "tts", kokoro_repo),
-              mock.patch.object(settings.speech, "fish_voice", "sample")):
+              mock.patch.object(settings.speech, "tts", kokoro_repo)):
             # Swap Kokoro -> Fish for preview with reference clip.
             pcm = self.speech._preview(FISH_MODEL, "sample", "english")
             self.assertTrue(pcm)
@@ -293,10 +296,6 @@ class FishSynthesisTest(unittest.TestCase):
             self.speech._synthesize("Back to Kokoro.", "english", mouth_cues=False)
             self.assertIs(self.speech.tts, reloaded_kokoro)
             self.assertEqual(self.speech.tts_model, kokoro_repo)
-
-            # wav_bytes wraps mono 16-bit PCM cleanly for browser playback.
-            raw_wav = wav_bytes(pcm_zh)
-            self.assertTrue(raw_wav.startswith(b"RIFF"))
 
 
 class FrameTest(unittest.TestCase):

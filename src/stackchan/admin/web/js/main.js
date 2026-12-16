@@ -1,7 +1,7 @@
 // StackChan console: shows how StackChan and the bridge are doing, and edits prompts/, the people StackChan knows and
 // settings.json through the bridge's /admin/api. Each page module exports render() and, as it needs them, load() to
-// fetch what it shows before the console opens, dirty() and save() for unsaved edits, and discard() to drop those
-// edits on log out.
+// fetch what it shows before the console opens, dirty() and save() for unsaved edits, discard() to drop edits on
+// log out, and leave() to stop work tied to the visible page.
 import { SignedOut, onRefused, setToken } from "./api.js";
 import { hashToken, readToken, showGate } from "./gate.js";
 import * as home from "./home.js";
@@ -22,11 +22,13 @@ function signIn(token) {
 }
 
 function signOut(message) {
+  current().leave?.();
   setToken(null);
   showGate(message, signIn);
 }
 
 async function start() {
+  current().leave?.();
   document.body.dataset.view = "loading";
   put(app, h("div", { class: "loading" }, "Loading…"));
   try {
@@ -48,7 +50,11 @@ function render() {
 }
 
 for (const button of tabs.querySelectorAll("button")) {
-  button.addEventListener("click", () => { document.body.dataset.tab = button.dataset.tab; render(); });
+  button.addEventListener("click", () => {
+    if (document.body.dataset.tab !== button.dataset.tab) current().leave?.();
+    document.body.dataset.tab = button.dataset.tab;
+    render();
+  });
 }
 
 onRefused(() => signOut("That token didn't work. Copy STACKCHAN_TOKEN from .env."));

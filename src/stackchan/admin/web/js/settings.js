@@ -11,79 +11,68 @@ let draft = null;           // unsaved settings
 let modelRequest = 0;       // ignore late responses after a provider or URL change
 const fields = new Map();   // settings path -> field and validation message
 let stopSpy = null;         // detaches the sidebar scroll-spy when settings re-renders or closes
-let previewRequest = 0;     // ignore late voice previews after stop or re-render
-let previewAudio = null;    // currently playing sample Audio element
-let previewUrl = null;      // blob URL to revoke when playback stops
-let previewButton = null;   // active Test button while fetching or playing
+let preview = null;
+let testingVoice = false;
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-function setPreviewBusy(busy) {
-  for (const entry of fields.values()) {
-    if (entry.test) entry.test.disabled = busy;
+function syncVoiceButtons() {
+  for (const { test } of fields.values()) {
+    if (test) test.disabled = testingVoice;
   }
 }
 
 function stopPreview() {
-  previewRequest++;
-  if (previewAudio) {
-    previewAudio.pause();
-    previewAudio = null;
-  }
-  if (previewUrl) {
-    URL.revokeObjectURL(previewUrl);
-    previewUrl = null;
-  }
-  if (previewButton) {
-    previewButton.textContent = "Test";
-    previewButton.classList.remove("playing");
-    previewButton.removeAttribute("aria-busy");
-    previewButton = null;
-  }
-  setPreviewBusy(false);
+  if (!preview) return;
+  const { audio, url, button } = preview;
+  preview = null;
+  audio?.pause();
+  if (url) URL.revokeObjectURL(url);
+  button.textContent = "Test";
+  button.classList.remove("playing");
+  button.removeAttribute("aria-busy");
 }
 
 async function testVoice(key, button) {
-  if (previewButton === button && previewAudio) {
-    stopPreview();
-    return;
-  }
+  if (testingVoice) return;
+  const stopping = preview?.button === button;
   stopPreview();
-  const request = ++previewRequest;
+  if (stopping) return;
   const isFish = key === "speech.fish_voice";
   const language = isFish ? "english" : key.slice("speech.voices.".length);
-  const voice = isFish ? (draft.speech?.fish_voice || "") : (draft.speech?.voices?.[language] || "");
-  const player = new Audio();
-  previewButton = button;
+  const { tts, fish_voice, voices } = draft.speech;
+  const voice = isFish ? (fish_voice ?? "") : voices[language];
+  const sample = { button };
+  preview = sample;
+  testingVoice = true;
   button.textContent = "Testing…";
   button.setAttribute("aria-busy", "true");
-  setPreviewBusy(true);
+  syncVoiceButtons();
   try {
-    const clip = await postBlob("/admin/api/speech/test", { tts: draft.speech?.tts || "", voice, language });
-    if (request !== previewRequest) return;
-    if (!showing("settings") || !button.isConnected) {
-      stopPreview();
-      return;
-    }
-    previewUrl = URL.createObjectURL(clip);
-    previewAudio = player;
-    player.src = previewUrl;
-    player.addEventListener("ended", () => { if (previewAudio === player) stopPreview(); });
-    player.addEventListener("error", () => {
-      if (previewAudio === player) {
+    const clip = await postBlob("/admin/api/speech/test", { tts, voice, language });
+    if (preview !== sample) return;
+    sample.url = URL.createObjectURL(clip);
+    const player = sample.audio = new Audio(sample.url);
+    const playbackFailed = () => {
+      if (preview === sample) {
         stopPreview();
         toast("Could not play the voice sample.");
       }
-    });
-    setPreviewBusy(false);
+    };
+    player.addEventListener("ended", () => { if (preview === sample) stopPreview(); });
+    player.addEventListener("error", playbackFailed);
     button.removeAttribute("aria-busy");
     button.textContent = "Stop";
     button.classList.add("playing");
-    await player.play();
+    player.play().catch(playbackFailed);
   } catch (error) {
-    if (request !== previewRequest) return;
-    stopPreview();
-    failed(error);
+    if (preview === sample) {
+      stopPreview();
+      failed(error);
+    }
+  } finally {
+    testingVoice = false;
+    syncVoiceButtons();
   }
 }
 
@@ -162,8 +151,12 @@ function loadSettings(response) {
 export const dirty = () => Boolean(settings && !same(draft, settings.data));
 
 export function discard() {
-  stopPreview();
   if (settings) draft = structuredClone(settings.data);
+}
+
+export function leave() {
+  stopPreview();
+  stopSpy?.();
 }
 
 function resolve(node) {
@@ -194,7 +187,6 @@ function setValue(path, value) {
 }
 
 function bindScrollSpy(sections) {
-  stopSpy?.();
   if (!sections.length) return;
   let activeKey = null, lockedUntil = 0, frame = 0;
 
@@ -209,7 +201,6 @@ function bindScrollSpy(sections) {
   };
   const sync = () => {
     frame = 0;
-    if (!showing("settings")) { stopSpy?.(); return; }
     if (performance.now() < lockedUntil) return;
     if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 24) {
       setActive(sections.at(-1).key);
@@ -237,8 +228,7 @@ function bindScrollSpy(sections) {
 
 export function render() {
   if (!showing("settings")) return;
-  stopSpy?.();
-  stopPreview();
+  leave();
   fields.clear();
   if (!settings) {
     put(app, pageHead("Settings", INTRO),
@@ -285,6 +275,7 @@ export function render() {
   renderBanner();
   updateSaveBar();
   syncSpeech();
+  syncVoiceButtons();
   relist();
 }
 

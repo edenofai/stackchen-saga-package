@@ -39,6 +39,13 @@ def kokoro(language):
     return [voice for voice in KOKORO_VOICES if voice[0] in CODES[language]]
 
 
+def fish_voice_name(value):
+    value = value.strip()
+    if value and (Path(value).name != value or value in (".", "..") or "\0" in value):
+        raise ValueError("Use a voice name from models/voices/, not a path")
+    return value
+
+
 def list_voices(folder):
     """Named Fish Audio reference clips in models/voices/ that have both <name>.wav and <name>.txt."""
     return sorted(p.stem for p in Path(folder).glob("*.wav")
@@ -140,10 +147,7 @@ class Speech(Section):
     @field_validator("fish_voice")
     @classmethod
     def simple_voice_name(cls, value):
-        value = value.strip()
-        if value and (Path(value).name != value or value in (".", "..") or "\0" in value):
-            raise ValueError("Use a voice name from models/voices/, not a path")
-        return value
+        return fish_voice_name(value)
 
 
 class Tools(Section):

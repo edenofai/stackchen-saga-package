@@ -65,8 +65,12 @@ def resample(audio, orig_rate, target_rate):
 
 def loudness(audio):
     """Open the mouth on loud slots when the model provides no usable phoneme timing."""
-    slots = [audio[start:start + visemes.SLOT] for start in range(0, len(audio), visemes.SLOT)]
+    slots = (audio[start:start + visemes.SLOT] for start in range(0, len(audio), visemes.SLOT))
     return [(visemes.SCHWA if np.sqrt(np.mean(slot ** 2)) > 0.02 else visemes.REST, len(slot)) for slot in slots]
+
+
+class VoiceReferenceError(ValueError):
+    """The selected Fish Audio reference could not be encoded."""
 
 
 class Speech:
@@ -104,9 +108,6 @@ class Speech:
 
     def _unload_tts(self):
         """Release the loaded TTS model and MLX buffers so only one TTS model stays in memory."""
-        if self.tts is None and self._reference is None:
-            self.tts_model = None
-            return
         if hasattr(self.tts, "_pipelines"):
             self.tts._pipelines.clear()
         self.tts = None
@@ -119,18 +120,20 @@ class Speech:
     def _load_tts(self, repo, *, warmup=False):
         from mlx_audio.tts import load as load_tts
 
+        path = local_model(repo, self.root)
+        started = time.perf_counter()
         if self.tts is not None:
             logging.info("Switching speech synthesis model to %s", model_name(repo))
-        self._unload_tts()
-        path = local_model(repo, self.root)
+            self._unload_tts()
         self.tts = load_tts(str(path))
         self.tts_model = repo
         if warmup:
             if self._is_fish:
                 self._voice("Hi.", "english", mouth_cues=False)
             else:
-                self._voice("Hello.", "english")
-                self._voice("你好。", "chinese")
+                self._voice("Hello.", "english", mouth_cues=False)
+                self._voice("你好。", "mandarin", mouth_cues=False)
+            self.ready["tts"] = time.perf_counter() - started
 
     def _load(self):
         import jieba
@@ -141,7 +144,6 @@ class Speech:
         logging.getLogger("phonemizer").propagate = False
         jieba.setLogLevel(logging.WARNING)  # Kokoro's Mandarin G2P prints its dictionary loading twice otherwise
         asr = local_model(settings.speech.asr, self.root)
-        local_model(settings.speech.tts, self.root)
         voice = local_model(speaker.MODEL, self.root)
         # Each model is warmed up as it loads, compiling kernels and Kokoro's English and Mandarin G2P, so the first
         # turn is fast.
@@ -149,9 +151,7 @@ class Speech:
         self.asr = load_asr(str(asr))
         self._transcribe(bytes(MIC_RATE))
         self.ready["asr"] = time.perf_counter() - started
-        started = time.perf_counter()
         self._load_tts(settings.speech.tts, warmup=True)
-        self.ready["tts"] = time.perf_counter() - started
         started = time.perf_counter()
         self.voice = EcapaSpeakerEmbeddingExtractor.from_pretrained(voice)
         np.asarray(self.voice.encode(np.zeros(MIC_RATE, np.float32)))
@@ -186,21 +186,32 @@ class Speech:
             if self._reference and self._reference[0] == key:
                 return self._reference[1]
             transcript = txt.read_text(encoding="utf-8").strip()
+            if not transcript:
+                raise ValueError("empty transcript")
             audio, sr = read_audio(wav, dtype="float32", nchannels=1)
             if not audio.size:
                 raise ValueError("empty recording")
-            ref_audio = mx.array(resample(audio, sr, self.tts.sample_rate))
+            ref_audio = mx.array(resample(audio.ravel(), sr, self.tts.sample_rate))
             prompt = self.tts._prepare_reference_prompt(ref_audio, transcript)
+            if not prompt[1] or not all(tokens.size for tokens in prompt[1]):
+                raise ValueError("recording is too short to encode")
             mx.eval(*prompt[1])
         except Exception as exc:
-            logging.warning("Cannot use Fish voice %r (%s). Using the default voice.", voice, exc)
-            return None
+            raise VoiceReferenceError(f"Could not use the reference recording and transcript for “{voice}”.") from exc
         self._reference = key, prompt
         return prompt
 
     def _fish_parts(self, text, voice=None):
-        voice = settings.speech.fish_voice if voice is None else voice
-        prompt = self._reference_prompt(voice) if voice else None
+        preview = voice is not None
+        voice = voice if preview else settings.speech.fish_voice
+        prompt = None
+        if voice:
+            try:
+                prompt = self._reference_prompt(voice)
+            except VoiceReferenceError as exc:
+                if preview:
+                    raise
+                logging.warning("%s (%s) Using the default voice.", exc, exc.__cause__)
         # mlx-audio calls this hook even without ref_audio and has no argument for pre-encoded tokens.
         # Generation runs on the single MLX worker, so the override is private to this sentence.
         if prompt:
@@ -208,7 +219,8 @@ class Speech:
         try:
             for part in self.tts.generate(text=text, max_tokens=2048):
                 raw = np.asarray(part.audio, np.float32).ravel()
-                yield np.tanh(resample(raw, part.sample_rate, RATE) * FISH_GAIN), None
+                if raw.size:
+                    yield np.tanh(resample(raw, part.sample_rate, RATE) * FISH_GAIN), None
         finally:
             if prompt:
                 del self.tts._prepare_reference_prompt
@@ -238,6 +250,8 @@ class Speech:
                     if mouth_cues:
                         cues.extend(timed if timed is not None else loudness(sound))
                     mx.clear_cache()
+        except VoiceReferenceError:
+            raise
         except Exception:  # one unpronounceable sentence must not end the reply
             logging.exception("%s could not voice %r", "Fish Audio" if self._is_fish else "Kokoro", text)
             return b"", []
@@ -247,12 +261,12 @@ class Speech:
         return (samples * 32767).astype("<i2").tobytes(), cues
 
     def _synthesize(self, text, language, mouth_cues=True):
-        if self.tts is None or (self.tts_model is not None and self.tts_model != settings.speech.tts):
+        if self.tts_model != settings.speech.tts:
             self._load_tts(settings.speech.tts)
         return self._voice(text, language, mouth_cues)
 
     def _preview(self, tts, voice, language="english"):
-        if self.tts is None or self.tts_model != tts:
+        if self.tts_model != tts:
             self._load_tts(tts)
         text = PREVIEW_TEXT["english"] if self._is_fish else PREVIEW_TEXT[language]
         pcm, _ = self._voice(text, language, mouth_cues=False, voice=voice)

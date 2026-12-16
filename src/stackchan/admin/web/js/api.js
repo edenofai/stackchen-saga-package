@@ -16,7 +16,7 @@ async function send(path, { method = "GET", body, etag } = {}) {
   if (etag) headers["If-Match"] = etag;
   let response;
   try {
-    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    response = await fetch(path, { method, headers, body: JSON.stringify(body) });
   } catch {
     throw new Error("The bridge isn't reachable. Is it still running?");
   }

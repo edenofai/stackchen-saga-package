@@ -16,6 +16,7 @@ from stackchan import llm
 from stackchan.admin import Admin
 from stackchan.audio import RATE
 from stackchan.device import Device
+from stackchan.local.speech import VoiceReferenceError
 from stackchan.server import make_app
 from stackchan.settings import FISH_MODEL, TTS_MODELS, SettingsFile, settings
 from stackchan.status import INFO, STATUS, Log, Robots, announce, row
@@ -30,8 +31,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.log = Log()
         self.running = settings.model_copy(deep=True)  # a save updates it, so each test gets its own
         self.backend = Backend()
-        self.client = TestClient(TestServer(make_app("robot-secret", self.backend, Admin(
-            self.prompts, make_people(self), SettingsFile(self.settings_file), log=self.log, running=self.running))))
+        self.admin = Admin(self.prompts, make_people(self), SettingsFile(self.settings_file),
+                           log=self.log, running=self.running)
+        self.client = TestClient(TestServer(make_app("robot-secret", self.backend, self.admin)))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
 
@@ -246,6 +248,11 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((resp.status, resp.content_type), (200, "audio/wav"))
             self.assertEqual(self.backend.previews[-1], (FISH_MODEL, voice, "english"))
 
+        error = VoiceReferenceError("Could not use the reference recording and transcript for “sample”.")
+        with mock.patch.object(self.backend, "preview_voice", side_effect=error), self.assertLogs(level="WARNING"):
+            status, body, _ = await self.api("POST", "/admin/api/speech/test", {"tts": FISH_MODEL, "voice": "sample"})
+        self.assertEqual((status, body), (422, {"error": str(error)}))
+
         # Reject invalid models, voices, languages, paths, and missing reference clips.
         for bad in ({"tts": "unknown/model", "voice": "af_bella"},
                     {"tts": TTS_MODELS[0], "voice": "af_bella", "language": "french"},
@@ -272,6 +279,31 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 409)
             release.set()
             self.assertEqual((await first).status, 200)
+
+    async def test_cancelled_preview_keeps_the_slot_until_synthesis_finishes(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_preview(*args):
+            started.set()
+            await release.wait()
+            return self.backend.preview_pcm
+
+        payload = {"tts": FISH_MODEL, "voice": ""}
+        request = mock.Mock(json=mock.AsyncMock(return_value=payload))
+        with mock.patch.object(self.backend, "preview_voice", side_effect=slow_preview):
+            handler = asyncio.create_task(self.admin.test_speech(request))
+            await started.wait()
+            synthesis = self.admin._speech_test
+            try:
+                handler.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await handler
+                status, _, _ = await self.api("POST", "/admin/api/speech/test", payload)
+                self.assertEqual(status, 409)
+            finally:
+                release.set()
+            self.assertEqual((await synthesis).status, 200)
+        self.assertEqual((await self.admin.test_speech(request)).status, 200)
 
     async def test_tools_setting_updates_preview_without_restart(self):
         path = "/admin/api/settings"

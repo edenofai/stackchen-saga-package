@@ -1,6 +1,7 @@
 """The /admin page: edit prompts, settings and the people StackChan knows in a browser. Its API takes the robot's
 token as a bearer token."""
 
+import asyncio
 import logging
 import os
 import time
@@ -10,8 +11,9 @@ from aiohttp import web
 
 from .. import llm
 from ..audio import wav_bytes
+from ..local.speech import VoiceReferenceError
 from ..prompts import REGISTRY, with_people
-from ..settings import (CODES, FISH_MODEL, PATHS, TTS_MODELS, Conflict, Invalid, SettingsFile, kokoro, list_voices,
+from ..settings import (CODES, PATHS, TTS_MODELS, Conflict, Invalid, SettingsFile, fish_voice_name, kokoro, list_voices,
                         schema, settings, validate)
 from ..status import Log, row
 from ..tools import ALL_DEVICE_TOOLS, tool_specs
@@ -36,7 +38,7 @@ class Admin:
         self.running = running or settings
         self.log = log or Log()  # main() also hands it every log record
         self.started = time.time()
-        self._testing = False
+        self._speech_test = None
 
     def register(self, app, authorized, backend, robots):
         """authorized(request) is the bridge's check that a request carries its token."""
@@ -160,31 +162,40 @@ class Admin:
             return problem(400, "Choose a supported speech synthesis model.")
         if not isinstance(voice, str):
             return problem(400, "Choose a voice to test.")
-        if tts == FISH_MODEL or tts.rsplit("/", 1)[-1].lower().startswith(("fish-", "fish_")):
-            voice = voice.strip()
-            if voice and (Path(voice).name != voice or voice in (".", "..") or "\0" in voice):
-                return problem(400, "Use a voice name from models/voices/, not a path.")
+        if tts.rsplit("/", 1)[-1].lower().startswith(("fish-", "fish_")):
+            try:
+                voice = fish_voice_name(voice)
+            except ValueError as exc:
+                return problem(400, str(exc))
             if voice and voice not in list_voices(self.settings_file.file.parent / PATHS["voices"]):
                 return problem(400, f"Missing reference files for “{voice}” in models/voices/.")
             language = "english"
         else:
             if not isinstance(language, str) or language not in CODES:
                 return problem(400, "Choose a supported language.")
-            if voice not in kokoro(language):
+            if voice not in kokoro(language) and voice != getattr(self.running.speech.voices, language):
                 return problem(400, f"{voice} is not a valid {language} voice.")
-        if self._testing:
+        if self._speech_test is not None:
             return problem(409, "Wait for the current voice test to finish.")
-        self._testing = True
+        # aiohttp cancels disconnected handlers. Keep the slot occupied until the MLX worker finishes.
+        self._speech_test = asyncio.create_task(self._speech_sample(tts, voice, language))
+        return await asyncio.shield(self._speech_test)
+
+    async def _speech_sample(self, tts, voice, language):
         try:
             pcm = await self.backend.preview_voice(tts, voice, language)
+            if not pcm:
+                raise ValueError("Speech synthesis returned no audio")
+            return web.Response(body=wav_bytes(pcm), content_type="audio/wav",
+                                headers={"Cache-Control": "no-store"})
+        except VoiceReferenceError as exc:
+            logging.warning("%s (%s)", exc, exc.__cause__)
+            return problem(422, str(exc))
         except Exception:
             logging.exception("Could not generate a voice sample")
             return problem(500, "Could not generate a voice sample. Check the bridge log.")
         finally:
-            self._testing = False
-        if not pcm:
-            return problem(500, "Could not generate a voice sample. Check the bridge log.")
-        return web.Response(body=wav_bytes(pcm), content_type="audio/wav", headers={"Cache-Control": "no-store"})
+            self._speech_test = None
 
 
 def saved(save, request):
