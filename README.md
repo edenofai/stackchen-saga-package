@@ -1,8 +1,8 @@
-# StackChan Saga Package
+# The Saga Package
 
 ![StackChan, The Local Agent Saga. A smiling robot towers over a keycap city at sunset.](docs/banners/pocket-kaiju-hero.webp)
 
-**StackChan Saga** brings "Adam" to the M5Stack StackChan running 1.6.2. The package includes custom firmware, a local AI bridge for **AI.AGENT**, and a web admin console.
+**Saga package** brings "Adam" to the M5Stack StackChan running 1.6.2. The package includes custom firmware, a local AI bridge for **AI.AGENT**, and a web admin console.
 
 Choose [ChatGPT, Claude, Gemini, or a local model](#supported-language-models) for conversation. Speech recognition, speech synthesis, speaker recognition, and SQLite memory run on your Mac.
 
@@ -17,7 +17,7 @@ The firmware handles Adam’s face and movements. The bridge on your computer ha
 ### The bridge
 
 - **Flexible language models.** Works with local OpenAI-compatible servers (LM Studio, Ollama, oMLX) as well as ChatGPT, Claude, and Gemini, with per-provider model and reasoning settings.
-- **Local speech models on Apple Silicon.** Runs Qwen3-ASR (`0.6B` or `1.7B`) for speech recognition and either Kokoro (fast, six-language voices with phonetic lip-sync) or Fish Audio S2 Pro (expressive synthesis with optional voice cloning from `models/voices/`), with in-browser voice previews.
+- **Local speech models on Apple Silicon.** Runs Qwen3-ASR (`0.6B` or `1.7B`) for speech recognition and either Kokoro (fast, six-language voices) or Fish Audio S2 Pro (expressive synthesis with optional voice cloning from `models/voices/`), with in-browser voice previews. Kokoro supplies its own lip-sync timings. For English Fish Audio replies, Charsiu Tiny runs locally on MLX and matches speech sounds to the generated audio.
 - **Speaker recognition and people memory.** Uses ECAPA-TDNN voiceprints to recognize who’s speaking and recall the notes you keep about them. Samples record through the robot’s microphone, and the bridge saves only the voiceprints in `people.sqlite`.
 - **Persistent conversation memory.** Saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
 - **Robot behavior and optional tools.** Adam can show emotions and go to sleep by default, and turn his head and gesture when the firmware supports it. Enable or disable camera photos and live web search independently.
@@ -31,18 +31,17 @@ The first Saga firmware release introduced these features.
 
 - **Faster, smoother movement.** Head motion steps up from a 120 ms loop to a steady 20 ms clock, plus a gentle nod for “yes” and a graceful head shake for “absolutely not.”
 - **A new amber expression set.** Honey-amber eyes and animated lids let Adam grin, sulk, blink, and look away while he thinks.
-- **Phonetic lip-sync.** Kokoro supplies its own phoneme timings. For English replies from Fish Audio, Charsiu Tiny matches the sounds to the generated audio. Ask Adam to say “banana” and watch his mouth form the word.
+- **Phonetic lip-sync.** Adam’s mouth follows the timing of speech sounds. Ask Adam to say “banana” and watch his mouth form the word.
 - **Steady speech while moving.** Audio stays ahead of motion and display work, so he can look around mid-joke and still land the punchline.
 - **Low-battery attitude.** At 20%, 10%, and 5%, Adam pulls a sad face and asks for the charger with a frankly unnecessary remark.
 - **Voice wake-up and steadier photos.** The bridge can give a spoken greeting on voice wake. The camera waits for head movement to settle before taking a photo.
 
 #### Saga patch v0.2
 
-Saga v0.2 builds on the first release. The current source also includes Adam’s standby and wake animations.
+Saga v0.2 builds on the first release and targets M5Stack StackChan firmware 1.6.2.
 
-- **Reworked amber expressions.** Thinking glances up, Tired’s lids droop and recover, and Neutral glances to either side. A blink marks most changes of expression.
-- **Sleep and wake.** Adam’s eyes close as soon as he enters standby. His face rises and falls gently, and he makes small head turns now and then. The “Zzz…” bubble appears only in power saving. On wake, the Tired face shows six dots (`......`) while the bridge connects.
-- **Bridge discovery.** Adam finds a paired Mac with Bonjour and verifies it on wake. Both paired and manual connections retry after 5, 10, and 30 seconds.
+- **Reworked amber expressions.** Sleep, thinking glances up, Tired’s lids droop and recover, and Neutral glances to either side. Adam is more live.
+- **Automatic bridge detection and connection.** Pair Adam with your Mac once, and he’ll find and connect to the bridge on your local network when he wakes. If your Mac’s IP address changes, Adam finds the new address with Bonjour. Both paired and manual connections retry after 5, 10, and 30 seconds. [Pairing instructions](#pair-once-with-bonjour)
 - **Robot-local time.** The firmware shares the robot’s time zone so the bridge can be hosted anywhere.
 
 To build and install Saga on your StackChan, follow the [firmware build guide](firmware/README.md).
@@ -53,7 +52,7 @@ To build and install Saga on your StackChan, follow the [firmware build guide](f
 
 ### Chapter 1. Power up
 
-On an Apple Silicon Mac with Homebrew, run this once. The bridge requires Python 3.13 or newer; these commands use Python 3.14 in a project virtual environment.
+On an Apple Silicon Mac with Homebrew, run this once. The bridge requires Python 3.14 in a project virtual environment.
 
 ```sh
 brew install uv opus ffmpeg
@@ -75,7 +74,7 @@ The first sync installs Python if needed and downloads the locked dependencies, 
 uv run --no-sync --env-file .env stackchan
 ```
 
-The first start downloads missing speech weights to `models/` and warms them up before the [admin console](http://127.0.0.1:12800/admin) is available. Later starts reuse the weights; rerun the sync command above when dependencies change. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16) · [Fish Audio S2 Pro weights](https://huggingface.co/mlx-community/fish-audio-s2-pro-8bit) · [ECAPA-TDNN voice weights](https://huggingface.co/aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX)
+The first start downloads missing speech weights to `models/` and warms them up before the [admin console](http://127.0.0.1:12800/admin) is available. With Fish Audio selected, this includes the 93 MB Charsiu Tiny English model. Later starts reuse the weights. Rerun the sync command above when dependencies change. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16) · [Fish Audio S2 Pro weights](https://huggingface.co/mlx-community/fish-audio-s2-pro-8bit) · [Charsiu Tiny English weights](https://huggingface.co/charsiu/en_w2v2_tiny_fc_10ms) · [ECAPA-TDNN voice weights](https://huggingface.co/aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX)
 
 #### Supported language models
 
@@ -139,16 +138,16 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 
 - **Settings** edits `settings.json` (you can also edit it by hand with `settings.schema.json` in VS Code and restart). Saved settings apply from the next conversation; server address and speech model changes apply on restart.
   - **Speech:** Choose Qwen3-ASR (`0.6B` or `1.7B`) and either **Kokoro** ([voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)) for per-language voices or **Fish Audio S2 Pro**. For Fish voice cloning, put a matching recording and UTF-8 transcript in `models/voices/` (such as `sample.wav` and `sample.txt`), reload Settings, and select it under **Voice**. Click **Test** beside any voice dropdown to preview a sample in the browser; the bridge unloads the active TTS model first so only one stays loaded in `mlx-audio`. You can also toggle the on-screen speech bubble here.
-  - **Fish lip-sync:** The first start with Fish downloads [Charsiu Tiny English](https://huggingface.co/charsiu/en_w2v2_tiny_fc_10ms) (93 MB) into `models/`. It runs locally on MLX. For other languages or if alignment fails, the mouth follows the volume instead.
+  - **Fish lip-sync.** The bridge loads Charsiu Tiny automatically when it starts with Fish Audio selected. It smooths brief dips between mouth shapes during English speech. Adam’s mouth follows speech volume for other languages, or if Charsiu can’t load or align the audio.
   - **Tools:** Switch **Take photo** and **Web search** on or off and choose DuckDuckGo or Tavily.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)
 
 ## For contributors
 
-The bridge connects M5Stack StackChan robots to the local voice pipeline. The model can use `speak()` to voice a specific line and `stay_quiet()` when speech is meant for someone else. [Bridge](src/stackchan/server.py) · [Voice pipeline](src/stackchan/local/) · [Device tools](src/stackchan/tools/) · [People](src/stackchan/memory.py) · [Console](src/stackchan/admin/) · [Firmware build notes](firmware/BUILD.md)
+The bridge connects M5Stack StackChan robots to the local voice pipeline. [Bridge](src/stackchan/server.py) · [Voice pipeline](src/stackchan/local/) · [Device tools](src/stackchan/tools/) · [People](src/stackchan/memory.py) · [Console](src/stackchan/admin/) · [Firmware build notes](firmware/BUILD.md)
 
-Run the bridge tests on an Apple Silicon Mac without a robot, models, or API credits:
+Run the bridge tests:
 
 ```sh
 uv run --locked python -m unittest discover -s tests -v
@@ -170,18 +169,3 @@ python3 tools/generate_saga_patch.py --check
 ```
 
 After changing the settings models in `src/stackchan/settings.py`, regenerate `settings.schema.json` with `uv run --locked python -m stackchan.settings`.
-
-### Benchmark the camera with microphone audio
-
-The optional test build records JPEGs without the shutter sound, head pause or LCD preview. It leaves Adam’s face on screen. The normal photo tool is unchanged.
-
-1. For a fresh [firmware build](firmware/README.md), add `CONFIG_STACKCHAN_CAMERA_BENCHMARK=y` to `firmware/sdkconfig.defaults.local`. For an existing build, enable **StackChan Server → Enable the local AI.AGENT camera benchmark** in `idf.py menuconfig`. Build, verify and install that test image. The benchmark is off by default.
-2. Stop the regular bridge so the recorder can use its port. Run the following from the project root, then tap **AI.AGENT** on the paired robot when the recorder says it’s ready. The first authenticated robot to connect supplies the camera and microphone. Only record with everyone’s consent.
-
-   ```sh
-   uv run --no-sync --env-file .env python tools/record_stackchan.py --seconds 10 --fps 2
-   ```
-
-3. Check the MP4 and JSON in `recordings/`. At 2 fps, look for 20 frames in 10 seconds, gaps close to 0.5 s and about 10 seconds of mic audio. Repeat with `--fps 0` to measure throughput without a pacing delay. Restart the regular bridge when done.
-
-The recorder uses a dedicated command and upload route, independent of the conversation’s **Take photo** setting. It runs locally without speech or language models. The MP4 holds each image until the next device timestamp. Its 25 fps playback rate includes repeats. Audio alignment is approximate because the bridge estimates mic timing from arriving packets. The JSON counts received JPEGs and reports microphone coverage before silence padding.
