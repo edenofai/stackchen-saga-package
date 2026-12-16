@@ -70,7 +70,7 @@
           "type": "string"
         },
         "port": {
-          "description": "HTTP and WebSocket port. The robot's OTA URL must use the same one.",
+          "description": "HTTP and WebSocket port advertised by Bonjour. Use this port in manual OTA URLs.",
           "maximum": 65535,
           "minimum": 1,
           "title": "Port",

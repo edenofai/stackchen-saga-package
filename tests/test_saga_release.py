@@ -66,7 +66,7 @@ class SagaReleaseTest(unittest.TestCase):
         self.assertIn("websocket_->Connect(", retry)
         # Only the failure after the last retry raises the error; earlier ones show the notice and wait.
         self.assertEqual(opening.count("SetError(Lang::Strings::SERVER_NOT_CONNECTED"), 1)
-        last = retry.index("if (retry == kRetries) {")
+        last = retry.index("if (discovered || retry == kRetries) {")
         self.assertLess(last, retry.index("SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);"))
         self.assertLess(retry.index("return false;"), retry.index("Lang::Strings::BRIDGE_RETRY"))
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(delay_sec * 1000));", retry)

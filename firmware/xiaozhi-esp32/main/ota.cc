@@ -27,6 +27,7 @@
 #define TAG "Ota"
 
 Ota::Ota() {
+    current_version_ = esp_app_get_description()->version;
 #ifdef ESP_EFUSE_BLOCK_USR_DATA
     // USER_DATA may contain board metadata instead of a textual serial number.
     uint8_t serial_number[32] = {0};
@@ -86,10 +87,8 @@ std::unique_ptr<Http> Ota::SetupHttp() {
  */
 NetworkResult<> Ota::CheckVersion() {
     auto& board = Board::GetInstance();
-    auto app_desc = esp_app_get_description();
 
     // Check if there is a new firmware version available
-    current_version_ = app_desc->version;
     ESP_LOGI(TAG, "Current version: %s", current_version_.c_str());
 
     std::string url = GetCheckVersionUrl();

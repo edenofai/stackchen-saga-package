@@ -313,6 +313,7 @@ idf_component_register(SRCS ${SOURCES}
                         esp_http_client
                         mbedtls
                         espressif__cjson
+                        espressif__mdns
                         esp_eth
                         esp_driver_ledc
                         esp_driver_tsens

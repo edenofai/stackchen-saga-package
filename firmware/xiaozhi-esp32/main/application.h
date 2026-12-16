@@ -15,13 +15,14 @@
 #include <atomic>
 #include <vector>
 
-#include "protocol.h"
-#include "ota.h"
+#include <hal/board/battery_warnings.h>
+#include <stackchan/bridge/discovery.h>
 #include "audio_service.h"
 #include "device_state.h"
 #include "device_state_machine.h"
 #include "notify/notify_player.h"
-#include <hal/board/battery_warnings.h>
+#include "ota.h"
+#include "protocol.h"
 
 // Main event bits
 #define MAIN_EVENT_SCHEDULE             (1 << 0)
@@ -72,7 +73,8 @@ public:
 
     DeviceState GetDeviceState() const { return state_machine_.GetState(); }
     bool IsVoiceDetected() const { return audio_service_.IsVoiceDetected(); }
-    
+    const stackchan::bridge::Route& BridgeRoute() const { return bridge_route_; }
+
     /**
      * Request state transition
      * Returns true if transition was successful
@@ -136,6 +138,9 @@ private:
     std::mutex mutex_;
     std::deque<std::function<void()>> main_tasks_;
     std::unique_ptr<Protocol> protocol_;
+    stackchan::bridge::Pairing pairing_;
+    stackchan::bridge::Route bridge_route_;
+    bool finding_bridge_ = false;
     EventGroupHandle_t event_group_ = nullptr;
     esp_timer_handle_t clock_timer_handle_ = nullptr;
     DeviceStateMachine state_machine_;
@@ -175,6 +180,8 @@ private:
     void HandleActivationDoneEvent();
     void HandleWakeWordDetectedEvent();
     bool OpenAudioChannelForWake();
+    void PrepareBridge(std::function<void()> resume);
+    void FinishBridgeLookup(stackchan::bridge::Route route, std::function<void()> resume);
     void ContinueOpenAudioChannel(ListeningMode mode);
     void BeginWakeWordInvoke(const std::string& wake_word);
     void ContinueWakeWordInvoke(const std::string& wake_word);

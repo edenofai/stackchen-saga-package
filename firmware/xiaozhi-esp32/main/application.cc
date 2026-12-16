@@ -445,6 +445,16 @@ void Application::CheckAssetsVersion() {
 }
 
 void Application::CheckNewVersion() {
+    // A paired robot needs only the local voice service. An existing manual StackChan URL
+    // already supplies a shared secret; retain its normal OTA path for older bridges.
+    pairing_ = stackchan::bridge::ReadPairing(ota_->GetCheckVersionUrl());
+    bridge_route_ = stackchan::bridge::Resolve(pairing_.key, {});
+    if (pairing_.required || !bridge_route_.address.empty()) {
+        pairing_.required = true;
+        ota_->MarkCurrentVersionValid();
+        return;
+    }
+
     // Saga: the retries a voice connection gets, then voice starts on the saved bridge settings.
     // Upstream's ten took about 85 minutes of backoff, with voice unavailable throughout.
     const int MAX_RETRY = std::size(kBridgeRetryDelaysSec);
@@ -539,8 +549,9 @@ void Application::InitializeProtocol() {
     auto codec = board.GetAudioCodec();
 
     if (ota_->HasMqttConfig()) {
+        pairing_ = {};
         protocol_ = std::make_unique<MqttProtocol>();
-    } else if (ota_->HasWebsocketConfig()) {
+    } else if (pairing_.required || ota_->HasWebsocketConfig()) {
         protocol_ = std::make_unique<WebsocketProtocol>();
     } else {
         // Saga: the gateway did not answer this boot, so use the bridge settings an earlier boot
@@ -796,7 +807,7 @@ void Application::HandleToggleChatEvent() {
         if (!protocol_->IsAudioChannelOpened()) {
             SetDeviceState(kDeviceStateConnecting);
             // Schedule to let the state change be processed first (UI update)
-            Schedule([this, mode]() { ContinueOpenAudioChannel(mode); });
+            PrepareBridge([this, mode]() { ContinueOpenAudioChannel(mode); });
             return;
         }
         SetListeningMode(mode);
@@ -805,6 +816,64 @@ void Application::HandleToggleChatEvent() {
     } else if (state == kDeviceStateListening) {
         protocol_->CloseAudioChannel();
     }
+}
+
+void Application::PrepareBridge(std::function<void()> resume) {
+    if (pairing_.key.empty()) {
+        Schedule(std::move(resume));
+        return;
+    }
+    if (finding_bridge_)
+        return;
+    finding_bridge_ = true;
+    auto& board = Board::GetInstance();
+    board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+    if (auto display = board.GetDisplay()) {
+        display->SetEmotion("tired");
+        display->SetChatMessage("system", "......");
+    }
+    // The audio loop stays responsive while a stale address times out or Bonjour browses.
+    // Resolve from a snapshot. Only the main task replaces the live credentials.
+    struct Lookup {
+        Application* app;
+        std::string key;
+        std::string cached;
+        std::function<void()> resume;
+    };
+    auto* lookup = new Lookup{this, pairing_.key, bridge_route_.address, std::move(resume)};
+    auto run = [](void* arg) {
+        auto* job = static_cast<Lookup*>(arg);
+        auto route = stackchan::bridge::Resolve(job->key, job->cached);
+        job->app->Schedule(
+            [app = job->app, route = std::move(route), resume = std::move(job->resume)]() mutable {
+                app->FinishBridgeLookup(std::move(route), std::move(resume));
+            });
+        delete job;
+        vTaskDelete(nullptr);
+    };
+    if (xTaskCreate(run, "bridge_lookup", 8192, lookup, 2, nullptr) != pdPASS) {
+        delete lookup;
+        finding_bridge_ = false;
+        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+        SetDeviceState(kDeviceStateIdle);
+        ESP_LOGE(TAG, "Could not start bridge lookup");
+    }
+}
+
+void Application::FinishBridgeLookup(stackchan::bridge::Route route, std::function<void()> resume) {
+    finding_bridge_ = false;
+    if (!protocol_ || GetDeviceState() != kDeviceStateConnecting) {
+        return;
+    }
+    bridge_route_ = std::move(route);
+    if (bridge_route_.address.empty() && pairing_.required) {
+        Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+        last_error_message_ = Lang::Strings::SERVER_NOT_CONNECTED;
+        xEventGroupSetBits(event_group_, MAIN_EVENT_ERROR);
+        return;
+    }
+    pairing_.required = !bridge_route_.address.empty();
+    resume();
 }
 
 bool Application::OpenAudioChannelForWake() {
@@ -835,6 +904,7 @@ bool Application::OpenAudioChannelForWake() {
         SetDeviceState(kDeviceStateIdle);
         return false;
     }
+    last_error_message_.clear();
 #if CONFIG_MULTINET_SPEECH_GATE
     if (display) {
         display->SetChatMessage("system", "");
@@ -875,7 +945,7 @@ void Application::HandleStartListeningEvent() {
         if (!protocol_->IsAudioChannelOpened()) {
             SetDeviceState(kDeviceStateConnecting);
             // Schedule to let the state change be processed first (UI update)
-            Schedule([this]() { ContinueOpenAudioChannel(kListeningModeManualStop); });
+            PrepareBridge([this]() { ContinueOpenAudioChannel(kListeningModeManualStop); });
             return;
         }
         SetListeningMode(kListeningModeManualStop);
@@ -956,7 +1026,7 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
     if (!protocol_->IsAudioChannelOpened()) {
         // Schedule to let the state change be processed first (UI update),
         // then continue with OpenAudioChannel which may block for ~1 second
-        Schedule([this, wake_word]() { ContinueWakeWordInvoke(wake_word); });
+        PrepareBridge([this, wake_word]() { ContinueWakeWordInvoke(wake_word); });
         return;
     }
     // Channel already opened, continue directly
@@ -1122,13 +1192,15 @@ void Application::CheckBatteryReminder() {
     using Attempt = hal_bridge::BatteryWarnings::Attempt;
     auto attempt = battery_warnings_.NextAttempt(stage, now);
     if (attempt == Attempt::None) return;
-    Settings settings("websocket", false);
-    auto url = settings.GetString("url");
-    auto token = settings.GetString("token");
     if (attempt == Attempt::First && GetDeviceState() == kDeviceStateIdle) {
         display->SetEmotion("sad");
         battery_face_until_us_ = now + 4000000;
     }
+    if (pairing_.required && bridge_route_.address.empty())
+        return;
+    Settings settings("websocket", false);
+    auto url = pairing_.required ? bridge_route_.websocket() : settings.GetString("url");
+    auto token = pairing_.required ? bridge_route_.battery : settings.GetString("token");
     if (!url.ends_with("/xiaozhi/ws") || token.empty()) return;
     if (url.starts_with("wss://")) url.replace(0, 3, "https");
     else if (url.starts_with("ws://")) url.replace(0, 2, "http");

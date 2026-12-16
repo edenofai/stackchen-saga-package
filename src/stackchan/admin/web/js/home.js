@@ -1,6 +1,6 @@
 // Home: StackChan and the bridge at a glance, and the bridge log, polled while the tab is on screen.
-import { SignedOut, get } from "./api.js";
-import { app, h, pageHead, plural, put, showing } from "./ui.js";
+import { SignedOut, api, failed, get } from "./api.js";
+import { app, h, pageHead, plural, put, showing, subtle } from "./ui.js";
 
 const POLL = 60000;  // ms between Home's status requests
 const KEEP = 300;    // log lines kept, as many as the bridge keeps
@@ -79,6 +79,51 @@ function bridgeCard(data, error) {
     error ? h("p", { class: "error" }, error) : null);
 }
 
+function pairingPanel() {
+  const code = h("input", { type: "password", required: true, autocomplete: "off", maxlength: 40,
+    "aria-label": "StackChan pairing code", placeholder: "Pairing code" });
+  const submit = h("button", { class: "btn primary", type: "submit" }, "Pair");
+  const result = h("p", { id: "pair-result", class: "block-foot", role: "status" });
+  const form = h("form", { class: "pair-row", onsubmit: async (event) => {
+    event.preventDefault();
+    result.textContent = "";
+    if (await changePairing("POST", "", { code: code.value }, submit)) {
+      code.value = "";
+      result.textContent = "Code saved. Confirm on StackChan, then open AI.AGENT.";
+    }
+  } }, code, submit);
+  return h("details", { class: "card block pairing" }, h("summary", {}, "Bridge pairing"),
+    h("p", { class: "block-empty" }, "On StackChan, open Setup → AI.Agent → Pair bridge. Enter the code here."),
+    form, result, h("div", { id: "pairings" }));
+}
+
+async function changePairing(method, suffix, body, button) {
+  button.disabled = true;
+  try {
+    const { ok, data, status } = await api("/admin/api/pairings" + suffix, { method, body });
+    if (!ok) throw new Error(data.error || `HTTP ${status}`);
+    if (home.data) home.data.pairings = data.pairings;
+    if (showing("home")) showPairings(data.pairings);
+    return true;
+  } catch (error) {
+    failed(error);
+    return false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function showPairings(ids) {
+  swap(document.getElementById("pairings"), ids.map((id) => {
+    const name = `StackChan · ${id.slice(0, 4).toUpperCase()}`;
+    return h("div", { class: "pair-row" }, name, subtle("Forget", async (event) => {
+      if (!confirm(`Disconnect and forget ${name}?`)) return;
+      const result = document.getElementById("pair-result");
+      if (await changePairing("DELETE", "/" + id, undefined, event.currentTarget)) result.textContent = "Pairing removed.";
+    }));
+  }));
+}
+
 // Replace a box's contents only when they read differently, so a refresh doesn't drop a text selection.
 function swap(box, ...children) {
   if (!box) return;
@@ -94,7 +139,8 @@ export function render() {
   put(app,
     pageHead("Home", `StackChan and the bridge at a glance. This page refreshes every ${POLL / 1000} seconds.`),
     h("div", { class: "home" },
-      h("div", { class: "home-robots", id: "robots" }, empty("StackChan", null, "Loading…")),
+      h("div", { class: "home-robots" },
+        h("div", { class: "home-robots", id: "robots" }, empty("StackChan", null, "Loading…")), pairingPanel()),
       h("div", { id: "bridge" }, empty("Bridge", null, "Loading…")),
       h("section", { class: "card block log-card" },
         h("div", { class: "block-head" }, h("h2", {}, "Gateway log"), filter),
@@ -113,6 +159,7 @@ function showBlocks() {
     : empty("StackChan", pill("", "Not connected"), "StackChan hasn't connected since the bridge started. Tap it or say its wake "
         + "word, and its details show up here."));
   swap(document.getElementById("bridge"), bridgeCard(data, error));
+  showPairings(data?.pairings ?? []);
 }
 
 const shown = (line) => !home.problemsOnly || PROBLEMS.has(line.level);

@@ -40,9 +40,10 @@ class Admin:
         self.started = time.time()
         self._speech_test = None
 
-    def register(self, app, authorized, backend, robots):
+    def register(self, app, authorized, backend, robots, discovery, sockets):
         """authorized(request) is the bridge's check that a request carries its token."""
         self.backend, self.robots = backend, robots
+        self.discovery, self.sockets = discovery, sockets
 
         def authorize(handler):
             async def checked(request):
@@ -56,6 +57,8 @@ class Admin:
         for name in FILES:
             app.router.add_get(f"/admin/{name}", self.asset)
         app.router.add_get("/admin/api/status", authorize(self.status))
+        app.router.add_post("/admin/api/pairings", authorize(self.pair))
+        app.router.add_delete("/admin/api/pairings/{identity}", authorize(self.forget))
         app.router.add_get("/admin/api/prompts", authorize(self.list_prompts))
         app.router.add_put("/admin/api/prompts/{name:.+}", authorize(self.save_prompt))
         app.router.add_get("/admin/api/preview", authorize(self.preview))
@@ -79,7 +82,28 @@ class Admin:
             return problem(400, "after must be a log line number")
         bridge = [*await self.backend.describe(), *self.settings_rows()]
         return web.json_response({"now": time.time(), "started": self.started, "bridge": bridge,
-                                  "robots": self.robots.report(), "log": self.log.since(after)})
+                                  "robots": self.robots.report(), "pairings": self.discovery.paired(),
+                                  "log": self.log.since(after)})
+
+    async def pair(self, request):
+        try:
+            self.discovery.pair((await json_body(request)).get("code"))
+        except ValueError as exc:
+            return problem(400, str(exc))
+        except OSError:
+            return problem(500, "Could not save the pairing")
+        return web.json_response({"pairings": self.discovery.paired()})
+
+    async def forget(self, request):
+        identity = request.match_info["identity"]
+        try:
+            self.discovery.forget(identity)
+        except ValueError as exc:
+            return problem(404, str(exc))
+        except OSError:
+            return problem(500, "Could not remove the pairing")
+        await asyncio.gather(*(ws.close() for ws, pairing in self.sockets.items() if pairing == identity))
+        return web.json_response({"pairings": self.discovery.paired()})
 
     def settings_rows(self):
         """A warning row when settings.json differs from what the bridge runs with, else no row."""

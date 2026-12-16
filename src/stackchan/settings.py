@@ -60,7 +60,7 @@ class Section(BaseModel):
 class Server(Section):
     host: str = Field(title="Listen address", description="0.0.0.0 accepts the robot on every LAN interface.")
     port: int = Field(title="Port", ge=1, le=65535,
-                      description="HTTP and WebSocket port. The robot's OTA URL must use the same one.")
+                      description="HTTP and WebSocket port advertised by Bonjour. Use this port in manual OTA URLs.")
 
 
 def cloud_model():

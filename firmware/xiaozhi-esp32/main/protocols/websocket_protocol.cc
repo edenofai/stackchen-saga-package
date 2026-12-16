@@ -83,10 +83,12 @@ void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
 }
 
 bool WebsocketProtocol::OpenAudioChannel() {
+    const auto& bridge = Application::GetInstance().BridgeRoute();
+    const bool discovered = !bridge.address.empty();
     Settings settings("websocket", false);
-    std::string url = settings.GetString("url");
-    std::string token = settings.GetString("token");
-    int version = settings.GetInt("version");
+    std::string url = discovered ? bridge.websocket() : settings.GetString("url");
+    std::string token = discovered ? bridge.voice : settings.GetString("token");
+    int version = discovered ? 3 : settings.GetInt("version");
     if (version != 0) {
         version_ = version;
     }
@@ -190,7 +192,8 @@ bool WebsocketProtocol::OpenAudioChannel() {
         }
         ESP_LOGE(TAG, "Failed to connect to websocket server (retries used: %d/%d): %s", retry,
                  kRetries, connected.error().ToString().c_str());
-        if (retry == kRetries) {
+        // A discovered ticket is single-use. The next wake obtains a fresh route and ticket.
+        if (discovered || retry == kRetries) {
             SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
             return false;
         }

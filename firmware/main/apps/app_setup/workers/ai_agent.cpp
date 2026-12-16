@@ -6,6 +6,8 @@
 #include "workers.h"
 #include <mooncake_log.h>
 #include <hal/hal.h>
+#include <settings.h>
+#include <stackchan/bridge/discovery.h>
 #include <array>
 #include <vector>
 
@@ -145,6 +147,53 @@ void XiaozhiPowerSavingWorker::update_idle_label()
 
     auto total_minutes = _config.idleShutdownTimeSeconds / 60;
     _label_idle_value->setText(fmt::format("{} min", total_minutes));
+}
+
+BridgePairingWorker::BridgePairingWorker()
+{
+    _panel = std::make_unique<Container>(lv_screen_active());
+    _panel->setSize(320, 240);
+    _panel->align(LV_ALIGN_CENTER, 0, 0);
+    _panel->setBgColor(lv_color_hex(0xEDF4FF));
+    _panel->setBorderWidth(0);
+    _panel->setPadding(0, 0, 0, 0);
+    _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+
+    const auto key  = stackchan::bridge::NewKey();
+    const auto code = stackchan::bridge::DisplayCode(key);
+    _title          = std::make_unique<Label>(_panel->get());
+    _title->setText("Enter in Home > Bridge pairing");
+    _title->setTextFont(&lv_font_montserrat_16);
+    _title->align(LV_ALIGN_TOP_MID, 0, 31);
+    _code = std::make_unique<Label>(_panel->get());
+    _code->setText(code.empty() ? "Code unavailable" : code.c_str());
+    _code->setTextFont(&lv_font_montserrat_20);
+    _code->setTextAlign(LV_TEXT_ALIGN_CENTER);
+    _code->align(LV_ALIGN_TOP_MID, 0, 61);
+
+    auto button = [this](const char* text, int x, int y, int width) {
+        auto btn = std::make_unique<Button>(_panel->get());
+        apply_button_common_style(*btn);
+        btn->setSize(width, 40);
+        btn->align(LV_ALIGN_TOP_MID, x, y);
+        btn->label().setTextFont(&lv_font_montserrat_16);
+        btn->label().setText(text);
+        return btn;
+    };
+    if (!code.empty()) {
+        _confirm = button("Confirm new pairing", 0, 128, 288);
+        _confirm->onClick().connect([this, key]() {
+            Settings("saga", true).SetString("bridge_key", key);
+            _is_done = true;
+        });
+    }
+    _back = button("Cancel", -74, 176, 140);
+    _back->onClick().connect([this]() { _is_done = true; });
+    _manual = button("Use manual URL", 74, 176, 140);
+    _manual->onClick().connect([this]() {
+        Settings("saga", true).SetString("bridge_key", stackchan::bridge::kManual);
+        _is_done = true;
+    });
 }
 
 XiaozhiGeneralWorker::XiaozhiGeneralWorker()

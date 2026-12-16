@@ -9,6 +9,7 @@ from yarl import URL
 
 from .audio import notification_ogg
 from .device import Device
+from .discovery import Discovery
 from .status import Robots, announce
 
 
@@ -17,8 +18,9 @@ def make_app(token, backend, admin=None):
     battery_speech(facts, level). admin adds /admin."""
     cameras = {}
     robots = Robots()
+    discovery = Discovery(token, admin.settings_file.file.with_name("bridge-pairings.json") if admin else None)
     active = {}
-    sockets = set()  # every open robot WebSocket, including one still sending its hello
+    sockets = {}  # socket -> pairing, including robots still sending their hello
     reminders = {}  # robot -> (number, band, line to retire, line) of its last battery reminder
     preparing = set()
 
@@ -26,7 +28,7 @@ def make_app(token, backend, admin=None):
         return hmac.compare_digest(request.headers.get("Authorization", "").encode(), f"Bearer {token}".encode())
 
     async def battery(request):
-        if not authorized(request):
+        if not authorized(request) and not discovery.authorize(request, "battery"):
             raise web.HTTPUnauthorized()
         robot = request.headers.get("Device-Id")
         level = request.match_info["level"]
@@ -80,13 +82,16 @@ def make_app(token, backend, admin=None):
         }})
 
     async def connect(request):
-        if not authorized(request):
+        identity = discovery.authorize(request, "voice")
+        if not identity and not authorized(request):
             raise web.HTTPUnauthorized()
         ws = web.WebSocketResponse(max_msg_size=1024 * 1024)
         await ws.prepare(request)
-        sockets.add(ws)
+        sockets[ws] = identity
         device = None
         try:
+            if identity and identity not in discovery.keys:  # revoked during the upgrade
+                return ws
             message = await ws.receive(timeout=10)
             if message.type != WSMsgType.TEXT:
                 raise ValueError("Expected a XiaoZhi hello")
@@ -114,7 +119,7 @@ def make_app(token, backend, admin=None):
             logging.warning("Voice session ended: %s", exc)
             await ws.close(code=WSCloseCode.INTERNAL_ERROR, message=b"Voice session failed; check the bridge log")
         finally:
-            sockets.discard(ws)
+            del sockets[ws]
             if device is not None:
                 cameras.pop(device.session_id, None)
                 robots.left(device)
@@ -163,8 +168,9 @@ def make_app(token, backend, admin=None):
     for method in ("GET", "POST"):
         app.router.add_route(method, "/xiaozhi/ota/{token}", bootstrap)
     app.router.add_get("/xiaozhi/ws", connect)
+    app.router.add_post("/xiaozhi/discover", discovery.challenge)
     app.router.add_get("/xiaozhi/battery/{level}", battery, allow_head=False)
     app.router.add_post("/xiaozhi/vision/{session}", upload_photo)
     if admin:
-        admin.register(app, authorized, backend, robots)
+        admin.register(app, authorized, backend, robots, discovery, sockets)
     return app

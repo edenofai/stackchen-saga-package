@@ -83,8 +83,45 @@ index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..1c9633387f1e9a5d949c8aa5548771af
 +Choose `neutral`, `happy`, `angry`, `sad`, `thinking`, `tired`, or `sleepy` (asleep). The second argument is milliseconds since the emotion was set. `from:to` shows a change: the face rests on `from` and switches to `to` at 0 ms. Sleep starts immediately with closed eyes and a resting mouth. For other changes, the lids shut by 80 ms, the look swaps at 100 ms, and the eyes reopen by 280 ms. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Tired’s slow blink (800 ms) play once on entry. From 5000 ms Tired’s lids sink and catch themselves every 7 s. While waiting for a wake word, the face rises eight pixels and settles every 4.2 s. Only power saving adds the “Zzz…” bubble. Neutral blinks from 5200 ms after uneven gaps of 3.3–7 s, some of them doubles; the pattern repeats every 83.72 s. Thinking glances up and back every 3.6 s. Happy, Angry and Sad hold their resting poses. In standby, the configured idle movement level controls the interval between gentle head turns.
 +
 +[`docs/saga-face/`](../docs/saga-face/index.html) shows the same faces in a browser, animated, from a JavaScript copy of this code, and is where design proposals for the face are reviewed before they go on the robot.
+diff --git a/firmware/dependencies.lock b/firmware/dependencies.lock
+index 4b7a0b4bae81df3c3a45b48e6eb72a905dd9be4d..1a12b15b2c9338bf8dfd98e4537a332b75508679 100644
+--- a/firmware/dependencies.lock
++++ b/firmware/dependencies.lock
+@@ -781,6 +781,16 @@ dependencies:
+       registry_url: https://components.espressif.com/
+       type: service
+     version: 3.0.3
++  espressif/mdns:
++    component_hash: b45092fd24df8389889e42e2c23aa9490bd4edf763cf912f3db8a4047733da4d
++    dependencies:
++    - name: idf
++      require: private
++      version: '>=5.0'
++    source:
++      registry_url: https://components.espressif.com/
++      type: service
++    version: 1.16.0
+   espressif/mqtt:
+     component_hash: fb18bc3b65aa8c94693a9811ffc322cca8a65d92d5ec84983d3e385080e3969c
+     dependencies:
+@@ -978,6 +988,7 @@ direct_dependencies:
+ - espressif/iot_usbh_rndis
+ - espressif/knob
+ - espressif/led_strip
++- espressif/mdns
+ - espressif2022/image_player
+ - idf
+ - lvgl/lvgl
+@@ -987,6 +998,6 @@ direct_dependencies:
+ - waveshare/esp_lcd_sh8601
+ - waveshare/esp_lcd_touch_cst9217
+ - wvirgil123/sscma_client
+-manifest_hash: dd78432e7c37103b22012677f813255683b0683303578ff74f378159bd7aaace
++manifest_hash: 1a0e5f4c819c527b75a7cfef58984251647b4eaca61fc52f056517b31a5d0f89
+ target: esp32s3
+ version: 3.0.0
 diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
-index d118f7eb6d3b92470835f63d9b8e11e00223feea..af8a0129101d4a16bea0fd2d7a74cb88d73538bc 100644
+index d118f7eb6d3b92470835f63d9b8e11e00223feea..0b869c20f27169d306a61fff3cf1f3c40d93749d 100644
 --- a/firmware/main/CMakeLists.txt
 +++ b/firmware/main/CMakeLists.txt
 @@ -151,6 +151,9 @@ if(CONFIG_IDF_TARGET_ESP32S3 OR CONFIG_IDF_TARGET_ESP32P4)
@@ -97,7 +134,15 @@ index d118f7eb6d3b92470835f63d9b8e11e00223feea..af8a0129101d4a16bea0fd2d7a74cb88
  else()
      list(APPEND SOURCES "${XIAOZHI_MAIN_DIR}/audio/engines/lite_audio_engine.cc"
                          "${XIAOZHI_MAIN_DIR}/audio/wake_words/esp_wake_word.cc")
-@@ -334,6 +337,10 @@ idf_component_register(SRCS ${SOURCES}
+@@ -310,6 +313,7 @@ idf_component_register(SRCS ${SOURCES}
+                         esp_http_client
+                         mbedtls
+                         espressif__cjson
++                        espressif__mdns
+                         esp_eth
+                         esp_driver_ledc
+                         esp_driver_tsens
+@@ -334,6 +338,10 @@ idf_component_register(SRCS ${SOURCES}
                          smooth_ui_toolkit
                      )
  
@@ -127,6 +172,111 @@ index c19aa66358fa37d8b234522c9a4592792b4e1b42..3d73fb379db382777434ed9ba6adef6e
  config USE_DEVICE_AEC
      bool "Enable Device-Side AEC"
      default n
+diff --git a/firmware/main/apps/app_setup/app_setup.cpp b/firmware/main/apps/app_setup/app_setup.cpp
+index af88c1d5687fc952fd78d02383a2cabed8003a99..196e7602649359e880dcd83e3f3216b525ac7767 100644
+--- a/firmware/main/apps/app_setup/app_setup.cpp
++++ b/firmware/main/apps/app_setup/app_setup.cpp
+@@ -84,6 +84,12 @@ void AppSetup::onOpen()
+                   _need_warm_reset = true;
+                   _worker          = std::make_unique<XiaozhiGeneralWorker>();
+               }},
++             {"Pair bridge",
++              [&]() {
++                  _destroy_menu    = true;
++                  _need_warm_reset = true;
++                  _worker          = std::make_unique<BridgePairingWorker>();
++              }},
+              {"Power Saving",
+               [&]() {
+                   _destroy_menu    = true;
+diff --git a/firmware/main/apps/app_setup/workers/ai_agent.cpp b/firmware/main/apps/app_setup/workers/ai_agent.cpp
+index fc0e153e21f74384fa7f76be461f6e492a33e3df..cc9604f19066e4aa6bd40c79f7240ce80d51e1c2 100644
+--- a/firmware/main/apps/app_setup/workers/ai_agent.cpp
++++ b/firmware/main/apps/app_setup/workers/ai_agent.cpp
+@@ -6,6 +6,8 @@
+ #include "workers.h"
+ #include <mooncake_log.h>
+ #include <hal/hal.h>
++#include <settings.h>
++#include <stackchan/bridge/discovery.h>
+ #include <array>
+ #include <vector>
+ 
+@@ -147,6 +149,53 @@ void XiaozhiPowerSavingWorker::update_idle_label()
+     _label_idle_value->setText(fmt::format("{} min", total_minutes));
+ }
+ 
++BridgePairingWorker::BridgePairingWorker()
++{
++    _panel = std::make_unique<Container>(lv_screen_active());
++    _panel->setSize(320, 240);
++    _panel->align(LV_ALIGN_CENTER, 0, 0);
++    _panel->setBgColor(lv_color_hex(0xEDF4FF));
++    _panel->setBorderWidth(0);
++    _panel->setPadding(0, 0, 0, 0);
++    _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
++
++    const auto key  = stackchan::bridge::NewKey();
++    const auto code = stackchan::bridge::DisplayCode(key);
++    _title          = std::make_unique<Label>(_panel->get());
++    _title->setText("Enter in Home > Bridge pairing");
++    _title->setTextFont(&lv_font_montserrat_16);
++    _title->align(LV_ALIGN_TOP_MID, 0, 31);
++    _code = std::make_unique<Label>(_panel->get());
++    _code->setText(code.empty() ? "Code unavailable" : code.c_str());
++    _code->setTextFont(&lv_font_montserrat_20);
++    _code->setTextAlign(LV_TEXT_ALIGN_CENTER);
++    _code->align(LV_ALIGN_TOP_MID, 0, 61);
++
++    auto button = [this](const char* text, int x, int y, int width) {
++        auto btn = std::make_unique<Button>(_panel->get());
++        apply_button_common_style(*btn);
++        btn->setSize(width, 40);
++        btn->align(LV_ALIGN_TOP_MID, x, y);
++        btn->label().setTextFont(&lv_font_montserrat_16);
++        btn->label().setText(text);
++        return btn;
++    };
++    if (!code.empty()) {
++        _confirm = button("Confirm new pairing", 0, 128, 288);
++        _confirm->onClick().connect([this, key]() {
++            Settings("saga", true).SetString("bridge_key", key);
++            _is_done = true;
++        });
++    }
++    _back = button("Cancel", -74, 176, 140);
++    _back->onClick().connect([this]() { _is_done = true; });
++    _manual = button("Use manual URL", 74, 176, 140);
++    _manual->onClick().connect([this]() {
++        Settings("saga", true).SetString("bridge_key", stackchan::bridge::kManual);
++        _is_done = true;
++    });
++}
++
+ XiaozhiGeneralWorker::XiaozhiGeneralWorker()
+ {
+     mclog::info("XiaozhiGeneralWorker start");
+diff --git a/firmware/main/apps/app_setup/workers/workers.h b/firmware/main/apps/app_setup/workers/workers.h
+index 75f3d8266a608a6227fd35dcf48b77ebb8f30456..fd18b395d0ce746942ee3f3166c2507cbc44a034 100644
+--- a/firmware/main/apps/app_setup/workers/workers.h
++++ b/firmware/main/apps/app_setup/workers/workers.h
+@@ -348,6 +348,16 @@ private:
+  * @brief
+  *
+  */
++class BridgePairingWorker : public WorkerBase {
++public:
++    BridgePairingWorker();
++
++private:
++    std::unique_ptr<uitk::lvgl_cpp::Container> _panel;
++    std::unique_ptr<uitk::lvgl_cpp::Label> _title, _code;
++    std::unique_ptr<uitk::lvgl_cpp::Button> _confirm, _manual, _back;
++};
++
+ class XiaozhiGeneralWorker : public WorkerBase {
+ public:
+     XiaozhiGeneralWorker();
 diff --git a/firmware/main/hal/board/battery_warnings.h b/firmware/main/hal/board/battery_warnings.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..d28ca903bf1db433ebf4e40ebc00a7e42db55e3d
@@ -774,6 +924,56 @@ index a2429e29ed747341d54b8715480798102ee07efe..795260c3291b16f51169141add1a5949
          return angle;
      }
  
+diff --git a/firmware/main/hal/utils/network_diagnostics/network_diagnostics.cpp b/firmware/main/hal/utils/network_diagnostics/network_diagnostics.cpp
+index 8abf02a6d5a5f29354681f6468ae7fb88c095ed6..587528571bdd8352cae1aa0eab98d276ae78a215 100644
+--- a/firmware/main/hal/utils/network_diagnostics/network_diagnostics.cpp
++++ b/firmware/main/hal/utils/network_diagnostics/network_diagnostics.cpp
+@@ -4,6 +4,7 @@
+ #include <hal/hal.h>
+ #include <board.h>
+ #include <settings.h>
++#include <stackchan/bridge/discovery.h>
+ #include <system_info.h>
+ #include <assets/lang_config.h>
+ #include <ssid_manager.h>
+@@ -341,11 +342,21 @@ void NetworkDiagnostics::run(const std::shared_ptr<State>& state)
+     Settings settings("wifi", false);
+     auto url = settings.GetString("ota_url");
+     if (url.empty()) url = CONFIG_OTA_URL;
+-    auto& board                   = Board::GetInstance();
+-    const Headers xiaozhi_headers = {{"Activation-Version", "1"},     {"Device-Id", SystemInfo::GetMacAddress()},
+-                                     {"Client-Id", board.GetUuid()},  {"User-Agent", SystemInfo::GetUserAgent()},
+-                                     {"Accept-Language", Lang::CODE}, {"Content-Type", "application/json"}};
+-    auto xiaozhi                  = probe(url, xiaozhi_headers, board.GetSystemInfoJson(), true, state->cancelled);
++    const auto pairing = stackchan::bridge::ReadPairing(url);
++    const auto route   = stackchan::bridge::Resolve(pairing.key, {});
++    if (state->cancelled) return;
++    ServiceResult xiaozhi;
++    if (!route.address.empty()) {
++        xiaozhi = {Status::Available, "Verified bridge: " + route.address};
++    } else if (pairing.required) {
++        xiaozhi = {Status::Failed, "Paired bridge not found. Check the Mac and Wi-Fi."};
++    } else {
++        auto& board           = Board::GetInstance();
++        const Headers headers = {{"Activation-Version", "1"},     {"Device-Id", SystemInfo::GetMacAddress()},
++                                 {"Client-Id", board.GetUuid()},  {"User-Agent", SystemInfo::GetUserAgent()},
++                                 {"Accept-Language", Lang::CODE}, {"Content-Type", "application/json"}};
++        xiaozhi               = probe(url, headers, board.GetSystemInfoJson(), true, state->cancelled);
++    }
+     {
+         std::lock_guard<std::mutex> lock(state->mutex);
+         state->results.xiaozhi = std::move(xiaozhi);
+diff --git a/firmware/main/idf_component.yml b/firmware/main/idf_component.yml
+index 7a1f65054ddec84bc16528c78d77a44017f8977b..93586a4486a92a857eff9636b0b43de24ef055e4 100644
+--- a/firmware/main/idf_component.yml
++++ b/firmware/main/idf_component.yml
+@@ -1,5 +1,6 @@
+ ## IDF Component Manager Manifest File
+ dependencies:
++  espressif/mdns: ^1.16.0
+   espressif/cjson: ^1.7.19
+   waveshare/esp_lcd_sh8601: 1.0.2
+   espressif/esp_lcd_co5300: ^2.0.3
 diff --git a/firmware/main/saga_voice.cmake b/firmware/main/saga_voice.cmake
 new file mode 100644
 index 0000000000000000000000000000000000000000..9353301f431e55c5b86bf3cadcc0daab7c984054
@@ -1894,6 +2094,245 @@ index 0000000000000000000000000000000000000000..fb584dbe19a802709d2371ea1ebeb30b
 +}
 +
 +}  // namespace stackchan::avatar
+diff --git a/firmware/main/stackchan/bridge/discovery.cpp b/firmware/main/stackchan/bridge/discovery.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7c2be727fcaa0498fbb23d08aa9c5a72926c087
+--- /dev/null
++++ b/firmware/main/stackchan/bridge/discovery.cpp
+@@ -0,0 +1,195 @@
++#include "discovery.h"
++
++#include "settings.h"
++#include "system_info.h"
++
++#include <esp_http_client.h>
++#include <esp_log.h>
++#include <esp_netif.h>
++#include <esp_timer.h>
++#include <mdns.h>
++#include <psa/crypto.h>
++
++#include <algorithm>
++#include <array>
++#include <memory>
++#include <string_view>
++#include <vector>
++
++namespace stackchan::bridge {
++namespace {
++
++std::string Hex(const uint8_t* bytes, size_t size)
++{
++    constexpr char digits[] = "0123456789abcdef";
++    std::string text;
++    text.reserve(size * 2);
++    for (size_t i = 0; i < size; ++i) {
++        text += digits[bytes[i] >> 4];
++        text += digits[bytes[i] & 15];
++    }
++    return text;
++}
++
++template <size_t Size>
++std::string RandomHex()
++{
++    std::array<uint8_t, Size> bytes;
++    if (psa_crypto_init() != PSA_SUCCESS || psa_generate_random(bytes.data(), Size) != PSA_SUCCESS) return {};
++    return Hex(bytes.data(), Size);
++}
++
++std::string Sign(const std::string& key, const std::string& message)
++{
++    constexpr auto algorithm        = PSA_ALG_HMAC(PSA_ALG_SHA_256);
++    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
++    psa_set_key_type(&attributes, PSA_KEY_TYPE_HMAC);
++    psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_MESSAGE);
++    psa_set_key_algorithm(&attributes, algorithm);
++    psa_key_id_t handle = PSA_KEY_ID_NULL;
++    if (psa_crypto_init() != PSA_SUCCESS ||
++        psa_import_key(&attributes, reinterpret_cast<const uint8_t*>(key.data()), key.size(), &handle) != PSA_SUCCESS) {
++        return {};
++    }
++    uint8_t digest[32];
++    size_t length = 0;
++    auto status   = psa_mac_compute(handle, algorithm, reinterpret_cast<const uint8_t*>(message.data()), message.size(),
++                                    digest, sizeof(digest), &length);
++    psa_destroy_key(handle);
++    return status == PSA_SUCCESS ? Hex(digest, length) : "";
++}
++
++// Only the non-secret key identifier, device ID and a fresh nonce go to an unverified service.
++Route Probe(const std::string& address, const std::string& key, const std::string& identity)
++{
++    auto nonce = RandomHex<16>();
++    if (nonce.empty()) return {};
++    auto device = SystemInfo::GetMacAddress();
++    // Bound TCP connect too: the board HTTP wrapper waits 10 seconds on a stale DHCP address.
++    const auto url = "http://" + address + "/xiaozhi/discover";
++    esp_http_client_config_t config{};
++    config.url                   = url.c_str();
++    config.method                = HTTP_METHOD_POST;
++    config.timeout_ms            = 1200;
++    config.disable_auto_redirect = true;
++    std::unique_ptr<esp_http_client, decltype(&esp_http_client_cleanup)> client(esp_http_client_init(&config),
++                                                                              esp_http_client_cleanup);
++    auto* http = client.get();
++    if (!http) return {};
++    esp_http_client_set_header(http, "StackChan-Key", identity.c_str());
++    esp_http_client_set_header(http, "StackChan-Nonce", nonce.c_str());
++    esp_http_client_set_header(http, "Device-Id", device.c_str());
++    const auto deadline = esp_timer_get_time() + config.timeout_ms * 1000;
++    auto remaining = [&]() {
++        auto ms = (deadline - esp_timer_get_time()) / 1000;
++        return ms > 0 && esp_http_client_set_timeout_ms(http, ms) == ESP_OK;
++    };
++    // 16 random bytes and a SHA-256 MAC, both encoded as hex. Bound reads from unknown peers.
++    constexpr int reply_size = 96;
++    if (esp_http_client_open(http, 0) != ESP_OK || !remaining() ||
++        esp_http_client_fetch_headers(http) != reply_size || esp_http_client_get_status_code(http) != 200)
++        return {};
++    std::string reply(reply_size, '\0');
++    size_t offset = 0;
++    while (offset < reply.size()) {
++        if (!remaining()) return {};
++        auto count = esp_http_client_read(http, reply.data() + offset, reply.size() - offset);
++        if (count <= 0) return {};
++        offset += count;
++    }
++    auto context = address + "/" + device + "/" + nonce + "/" + reply.substr(0, 32);
++    if (Sign(key, "bridge/" + context) != reply.substr(32)) return {};
++    Route route{address, Sign(key, "voice/" + context), Sign(key, "battery/" + context)};
++    if (route.voice.empty() || route.battery.empty()) return {};
++    ESP_LOGI("Bridge", "Verified StackChan bridge at %s", address.c_str());
++    return route;
++}
++
++std::vector<std::string> Browse()
++{
++    std::vector<std::string> addresses;
++    if (mdns_init() != ESP_OK) return addresses;
++    mdns_result_t* results = nullptr;
++    constexpr size_t limit = 6;
++    mdns_query_ptr("_stackchan", "_tcp", 1500, limit, &results);
++    for (auto* service = results; service && addresses.size() < limit; service = service->next) {
++        if (!service->port) continue;
++        auto add = [&](const esp_ip4_addr_t& ip) {
++            char host[16];
++            if (!esp_ip4addr_ntoa(&ip, host, sizeof(host))) return;
++            auto address = std::string(host) + ":" + std::to_string(service->port);
++            if (std::find(addresses.begin(), addresses.end(), address) == addresses.end()) {
++                addresses.push_back(address);
++            }
++        };
++        for (auto* ip = service->addr; ip && addresses.size() < limit; ip = ip->next) {
++            if (ip->addr.type == ESP_IPADDR_TYPE_V4) add(ip->addr.u_addr.ip4);
++        }
++        // SRV can arrive without an accompanying address record.
++        if (!service->addr && service->hostname) {
++            esp_ip4_addr_t resolved{};
++            if (mdns_query_a(service->hostname, 400, &resolved) == ESP_OK) add(resolved);
++        }
++    }
++    if (results) mdns_query_results_free(results);
++    mdns_free();
++    return addresses;
++}
++
++}  // namespace
++
++std::string NewKey()
++{
++    return RandomHex<12>();
++}
++
++std::string DisplayCode(const std::string& key)
++{
++    if (key.empty()) return {};
++    auto check = Sign(key, "stackchan-id");
++    if (check.empty()) return {};
++    auto code = key + check.substr(0, 4);
++    std::string display;
++    for (size_t i = 0; i < code.size(); i += 4) {
++        if (i) display += i == 16 ? '\n' : ' ';
++        display += code.substr(i, 4);
++    }
++    return display;
++}
++
++Pairing ReadPairing(const std::string& url)
++{
++    auto saved = Settings("saga").GetString("bridge_key");
++    if (saved == kManual) return {};
++    if (!saved.empty()) return {saved, true};
++
++    // Only URLs in the existing local bridge format opt into automatic migration.
++    constexpr std::string_view prefix = "/xiaozhi/ota/";
++    const auto path                   = url.find('/', 7);
++    if (!url.starts_with("http://") || path == std::string::npos || path == 7 ||
++        url.compare(path, prefix.size(), prefix) != 0)
++        return {};
++    auto key = url.substr(path + prefix.size());
++    if (key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos)
++        return {};
++    return {key, false};
++}
++
++Route Resolve(const std::string& key, const std::string& cached)
++{
++    if (key.empty()) return {};
++    const auto identity = Sign(key, "stackchan-id").substr(0, 16);
++    if (identity.empty()) return {};
++    if (!cached.empty()) {
++        auto route = Probe(cached, key, identity);
++        if (!route.address.empty()) return route;
++    }
++    for (const auto& address : Browse()) {
++        if (address == cached) continue;
++        auto route = Probe(address, key, identity);
++        if (!route.address.empty()) return route;
++    }
++    return {};
++}
++
++}  // namespace stackchan::bridge
+diff --git a/firmware/main/stackchan/bridge/discovery.h b/firmware/main/stackchan/bridge/discovery.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..609858b5c31ce78b179c552a10f6a42c7fead5da
+--- /dev/null
++++ b/firmware/main/stackchan/bridge/discovery.h
+@@ -0,0 +1,32 @@
++#pragma once
++
++#include <string>
++
++namespace stackchan::bridge {
++
++// A deliberate choice of the manual URL takes precedence over legacy token discovery.
++inline constexpr char kManual[] = "manual";
++
++struct Pairing {
++    std::string key;
++    bool required = false;  // Never fall back to another service after pairing.
++};
++
++// A route lives in RAM. Never persist a DHCP address or a short-lived voice ticket in NVS.
++struct Route {
++    std::string address;
++    std::string voice;
++    std::string battery;
++
++    std::string websocket() const
++    {
++        return "ws://" + address + "/xiaozhi/ws";
++    }
++};
++
++std::string NewKey();
++std::string DisplayCode(const std::string& key);
++Pairing ReadPairing(const std::string& ota_url);
++Route Resolve(const std::string& key, const std::string& cached);
++
++}  // namespace stackchan::bridge
 diff --git a/firmware/main/stackchan/lipsync/face.cpp b/firmware/main/stackchan/lipsync/face.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..7d39a3a064a60a8357b3fcafa4903d5f0a09f1c4
@@ -2670,7 +3109,7 @@ index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47
  
  }  // namespace stackchan::motion
 diff --git a/firmware/patches/xiaozhi-esp32.patch b/firmware/patches/xiaozhi-esp32.patch
-index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa5e213143 100644
+index 1bad4f51c78e28af194daae348cb669d75b6fc30..13d63b34d1f632c6fa9b11f31368447eeae9ae2d 100644
 --- a/firmware/patches/xiaozhi-esp32.patch
 +++ b/firmware/patches/xiaozhi-esp32.patch
 @@ -1,5 +1,24 @@
@@ -2695,11 +3134,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +          "aec": true
  diff --git a/main/application.cc b/main/application.cc
 -index 31de205..50096d8 100644
-+index 31de2051456cbea1be06d338ebb5c04df7966fe3..2078ba8a2ea24b49c5de67ef879b31fb1a80489e 100644
++index 31de2051456cbea1be06d338ebb5c04df7966fe3..fb35eaf4424c0f3b98e360cbd00b02544981b37b 100644
  --- a/main/application.cc
  +++ b/main/application.cc
  @@ -1,4 +1,5 @@
-@@ -8,17 +27,89 @@ index 31de205..50096d8 100644
+@@ -8,17 +27,99 @@ index 31de205..50096d8 100644
   #include "assets.h"
   #include "assets/lang_config.h"
   #include "audio_codec.h"
@@ -2729,12 +3168,22 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 + 
 +             // Print debug info every 10 seconds
 +             if (clock_ticks_ % 10 == 0) {
-+@@ -440,22 +445,24 @@ void Application::CheckAssetsVersion() {
++@@ -440,22 +445,34 @@ void Application::CheckAssetsVersion() {
 + }
 + 
   void Application::CheckNewVersion() {
 -     const int MAX_RETRY = 10;
 +-    const int MAX_RETRY = 10;
+++    // A paired robot needs only the local voice service. An existing manual StackChan URL
+++    // already supplies a shared secret; retain its normal OTA path for older bridges.
+++    pairing_ = stackchan::bridge::ReadPairing(ota_->GetCheckVersionUrl());
+++    bridge_route_ = stackchan::bridge::Resolve(pairing_.key, {});
+++    if (pairing_.required || !bridge_route_.address.empty()) {
+++        pairing_.required = true;
+++        ota_->MarkCurrentVersionValid();
+++        return;
+++    }
+++
 ++    // Saga: the retries a voice connection gets, then voice starts on the saved bridge settings.
 ++    // Upstream's ten took about 85 minutes of backoff, with voice unavailable throughout.
 ++    const int MAX_RETRY = std::size(kBridgeRetryDelaysSec);
@@ -2749,7 +3198,8 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +         auto display = board.GetDisplay();
 +-        display->SetStatus(Lang::Strings::CHECKING_NEW_VERSION);
 ++        display->SetStatus(Lang::Strings::CONNECTING);
-+ 
+  
+-         // No new version, mark the current version as valid
 +         auto check = ota_->CheckVersion();
 +         if (!check) {
 +-            retry_count++;
@@ -2761,7 +3211,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 + 
 +             const auto& err = check.error();
 +             char error_message[160];
-+@@ -468,7 +475,7 @@ void Application::CheckNewVersion() {
++@@ -468,7 +485,7 @@ void Application::CheckNewVersion() {
 + 
 +             char buffer[320];
 +             int alert_message_length =
@@ -2770,7 +3220,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +                          retry_delay, error_message);
 +             if (alert_message_length < 0 ||
 +                 alert_message_length >= static_cast<int>(sizeof(buffer))) {
-+@@ -484,30 +491,28 @@ void Application::CheckNewVersion() {
++@@ -484,30 +501,28 @@ void Application::CheckNewVersion() {
 +                     break;
 +                 }
 +             }
@@ -2779,8 +3229,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +         }
 +         retry_count = 0;
 +-        retry_delay = 10;  // Reset retry delay
-  
--         // No new version, mark the current version as valid
++ 
 +         if (ota_->HasNewVersion()) {
 +-            if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
 +-                return;  // This line will never be reached after reboot
@@ -2794,20 +3243,22 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
           ota_->MarkCurrentVersionValid();
  -        if (!ota_->HasActivationCode() && !ota_->HasActivationChallenge()) {
  +        if (ota_->RequiresAppBinding()) {
-@@ -39,7 +130,48 @@ index 31de205..50096d8 100644
+@@ -39,7 +140,50 @@ index 31de205..50096d8 100644
           }
   
           // This will block the loop until the activation is done or timeout
 -@@ -725,30 +730,6 @@ void Application::InitializeProtocol() {
-+@@ -533,15 +538,18 @@ void Application::InitializeProtocol() {
++@@ -533,15 +548,19 @@ void Application::InitializeProtocol() {
 +     auto display = board.GetDisplay();
 +     auto codec = board.GetAudioCodec();
 + 
 +-    display->SetStatus(Lang::Strings::LOADING_PROTOCOL);
 +-
 +     if (ota_->HasMqttConfig()) {
+++        pairing_ = {};
 +         protocol_ = std::make_unique<MqttProtocol>();
-+     } else if (ota_->HasWebsocketConfig()) {
++-    } else if (ota_->HasWebsocketConfig()) {
+++    } else if (pairing_.required || ota_->HasWebsocketConfig()) {
 +         protocol_ = std::make_unique<WebsocketProtocol>();
 +     } else {
 +-        ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
@@ -2822,7 +3273,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     }
 + 
 +     protocol_->OnConnected([this]() { DismissAlert(); });
-+@@ -570,6 +578,7 @@ void Application::InitializeProtocol() {
++@@ -570,6 +589,7 @@ void Application::InitializeProtocol() {
 +     protocol_->OnAudioChannelClosed([this, &board]() {
 +         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
 +         Schedule([this]() {
@@ -2830,7 +3281,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +             auto display = Board::GetInstance().GetDisplay();
 +             display->SetChatMessage("system", "");
 +             SetDeviceState(kDeviceStateIdle);
-+@@ -623,6 +632,9 @@ void Application::InitializeProtocol() {
++@@ -623,6 +643,9 @@ void Application::InitializeProtocol() {
 +             }
 +             if (strcmp(state->valuestring, "start") == 0) {
 +                 Schedule([this]() {
@@ -2840,11 +3291,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +                     aborted_ = false;
 +                     SetDeviceState(kDeviceStateSpeaking);
 +                 });
-+@@ -725,30 +737,6 @@ void Application::InitializeProtocol() {
++@@ -725,30 +748,6 @@ void Application::InitializeProtocol() {
       protocol_->Start();
   }
   
-@@ -70,27 +202,306 @@ index 31de205..50096d8 100644
+@@ -70,27 +214,420 @@ index 31de205..50096d8 100644
   void Application::Alert(const char* status, const char* message, const char* emotion,
                           const std::string_view& sound) {
       ESP_LOGW(TAG, "Alert [%s] %s: %s", emotion, status, message);
@@ -2854,21 +3305,84 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 -             // state (not every failure path reports a network error)
 -+            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
 -             SetDeviceState(kDeviceStateIdle);
--             return;
--         }
++@@ -808,7 +807,7 @@ void Application::HandleToggleChatEvent() {
++         if (!protocol_->IsAudioChannelOpened()) {
++             SetDeviceState(kDeviceStateConnecting);
++             // Schedule to let the state change be processed first (UI update)
++-            Schedule([this, mode]() { ContinueOpenAudioChannel(mode); });
+++            PrepareBridge([this, mode]() { ContinueOpenAudioChannel(mode); });
+              return;
+          }
 -@@ -970,6 +952,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
 -             // Return to idle so the device is not stuck in the connecting
 -             // state (not every failure path reports a network error), and
 -             // wake word detection is re-enabled by the idle state handler.
 -+            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
 -             SetDeviceState(kDeviceStateIdle);
--             return;
--         }
-+@@ -819,26 +807,46 @@ void Application::HandleToggleChatEvent() {
++         SetListeningMode(mode);
++@@ -819,26 +818,105 @@ void Application::HandleToggleChatEvent() {
 +     }
 + }
 + 
 +-void Application::ContinueOpenAudioChannel(ListeningMode mode) {
+++void Application::PrepareBridge(std::function<void()> resume) {
+++    if (pairing_.key.empty()) {
+++        Schedule(std::move(resume));
+++        return;
+++    }
+++    if (finding_bridge_)
+++        return;
+++    finding_bridge_ = true;
+++    auto& board = Board::GetInstance();
+++    board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+++    if (auto display = board.GetDisplay()) {
+++        display->SetEmotion("tired");
+++        display->SetChatMessage("system", "......");
+++    }
+++    // The audio loop stays responsive while a stale address times out or Bonjour browses.
+++    // Resolve from a snapshot. Only the main task replaces the live credentials.
+++    struct Lookup {
+++        Application* app;
+++        std::string key;
+++        std::string cached;
+++        std::function<void()> resume;
+++    };
+++    auto* lookup = new Lookup{this, pairing_.key, bridge_route_.address, std::move(resume)};
+++    auto run = [](void* arg) {
+++        auto* job = static_cast<Lookup*>(arg);
+++        auto route = stackchan::bridge::Resolve(job->key, job->cached);
+++        job->app->Schedule(
+++            [app = job->app, route = std::move(route), resume = std::move(job->resume)]() mutable {
+++                app->FinishBridgeLookup(std::move(route), std::move(resume));
+++            });
+++        delete job;
+++        vTaskDelete(nullptr);
+++    };
+++    if (xTaskCreate(run, "bridge_lookup", 8192, lookup, 2, nullptr) != pdPASS) {
+++        delete lookup;
+++        finding_bridge_ = false;
+++        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+++        SetDeviceState(kDeviceStateIdle);
+++        ESP_LOGE(TAG, "Could not start bridge lookup");
+++    }
+++}
+++
+++void Application::FinishBridgeLookup(stackchan::bridge::Route route, std::function<void()> resume) {
+++    finding_bridge_ = false;
+++    if (!protocol_ || GetDeviceState() != kDeviceStateConnecting) {
+++        return;
+++    }
+++    bridge_route_ = std::move(route);
+++    if (bridge_route_.address.empty() && pairing_.required) {
+++        Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+++        last_error_message_ = Lang::Strings::SERVER_NOT_CONNECTED;
+++        xEventGroupSetBits(event_group_, MAIN_EVENT_ERROR);
+++        return;
+++    }
+++    pairing_.required = !bridge_route_.address.empty();
+++    resume();
+++}
+++
 ++bool Application::OpenAudioChannelForWake() {
 +     // Check state again in case it was changed during scheduling
 +     if (GetDeviceState() != kDeviceStateConnecting) {
@@ -2906,6 +3420,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 ++        SetDeviceState(kDeviceStateIdle);
 ++        return false;
 ++    }
+++    last_error_message_.clear();
 ++#if CONFIG_MULTINET_SPEECH_GATE
 ++    if (display) {
 ++        display->SetChatMessage("system", "");
@@ -2921,7 +3436,25 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 + }
 + 
 + void Application::HandleStartListeningEvent() {
-+@@ -956,25 +964,10 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
++@@ -867,7 +945,7 @@ void Application::HandleStartListeningEvent() {
++         if (!protocol_->IsAudioChannelOpened()) {
++             SetDeviceState(kDeviceStateConnecting);
++             // Schedule to let the state change be processed first (UI update)
++-            Schedule([this]() { ContinueOpenAudioChannel(kListeningModeManualStop); });
+++            PrepareBridge([this]() { ContinueOpenAudioChannel(kListeningModeManualStop); });
+              return;
+          }
++         SetListeningMode(kListeningModeManualStop);
++@@ -948,7 +1026,7 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
++     if (!protocol_->IsAudioChannelOpened()) {
++         // Schedule to let the state change be processed first (UI update),
++         // then continue with OpenAudioChannel which may block for ~1 second
++-        Schedule([this, wake_word]() { ContinueWakeWordInvoke(wake_word); });
+++        PrepareBridge([this, wake_word]() { ContinueWakeWordInvoke(wake_word); });
++         return;
++     }
++     // Channel already opened, continue directly
++@@ -956,25 +1034,10 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
 + }
 + 
 + void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
@@ -2948,7 +3481,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
 + #if CONFIG_SEND_WAKE_WORD_DATA
 +     // Encode and send the wake word data to the server
-+@@ -985,9 +978,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
++@@ -985,9 +1048,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
 +     protocol_->SendWakeWordDetected(wake_word);
 +     SetListeningMode(GetDefaultListeningMode());
 + #else
@@ -2961,7 +3494,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     SetListeningMode(GetDefaultListeningMode());
 + #endif
 + }
-+@@ -1014,17 +1007,20 @@ void Application::HandleStateChangedEvent() {
++@@ -1014,17 +1077,20 @@ void Application::HandleStateChangedEvent() {
 +                 display->SetStatus(Lang::Strings::STANDBY);
 +                 display->ClearChatMessages();  // Clear messages first
 +                 display->SetEmotion(
@@ -2983,7 +3516,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +             display->SetStatus(Lang::Strings::LISTENING);
 +             display->SetEmotion("neutral");
 + 
-+@@ -1055,6 +1051,7 @@ void Application::HandleStateChangedEvent() {
++@@ -1055,6 +1121,7 @@ void Application::HandleStateChangedEvent() {
 +             break;
 +         case kDeviceStateNotifying:
 +             display->SetStatus(Lang::Strings::SPEAKING);
@@ -2991,7 +3524,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +             audio_service_.EnableVoiceProcessing(false);
 +             audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
 +             break;
-+@@ -1098,6 +1095,99 @@ void Application::ConfigureWakeWordForListening() {
++@@ -1098,6 +1165,101 @@ void Application::ConfigureWakeWordForListening() {
 + #endif
 + }
 + 
@@ -3022,13 +3555,15 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 ++    using Attempt = hal_bridge::BatteryWarnings::Attempt;
 ++    auto attempt = battery_warnings_.NextAttempt(stage, now);
 ++    if (attempt == Attempt::None) return;
-++    Settings settings("websocket", false);
-++    auto url = settings.GetString("url");
-++    auto token = settings.GetString("token");
 ++    if (attempt == Attempt::First && GetDeviceState() == kDeviceStateIdle) {
 ++        display->SetEmotion("sad");
 ++        battery_face_until_us_ = now + 4000000;
 ++    }
+++    if (pairing_.required && bridge_route_.address.empty())
+++        return;
+++    Settings settings("websocket", false);
+++    auto url = pairing_.required ? bridge_route_.websocket() : settings.GetString("url");
+++    auto token = pairing_.required ? bridge_route_.battery : settings.GetString("token");
 ++    if (!url.ends_with("/xiaozhi/ws") || token.empty()) return;
 ++    if (url.starts_with("wss://")) url.replace(0, 3, "https");
 ++    else if (url.starts_with("ws://")) url.replace(0, 2, "http");
@@ -3091,7 +3626,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 + void Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles) {
 +     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy()) {
 +         ESP_LOGW(TAG, "Ignoring notify message while device is busy");
-+@@ -1145,6 +1235,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
++@@ -1145,6 +1307,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
 + }
 + 
 + void Application::StopNotification() {
@@ -3104,27 +3639,41 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     auto& board = Board::GetInstance();
  diff --git a/main/application.h b/main/application.h
 -index f2b9a00..68f01d1 100644
-+index f2b9a00296fb49a588cfc2eaa5b75b80233f740e..33659dd0172cc0eef0d230eda0ef4db68ea6913f 100644
++index f2b9a00296fb49a588cfc2eaa5b75b80233f740e..13713911eb26eec741d35af3a824dc6ebf4678c8 100644
  --- a/main/application.h
  +++ b/main/application.h
 -@@ -180,7 +180,6 @@ private:
-+@@ -12,6 +12,7 @@
++@@ -12,14 +12,17 @@
 + #include <memory>
 + #include <functional>
 + #include <cstdint>
 ++#include <atomic>
 + #include <vector>
 + 
-+ #include "protocol.h"
-+@@ -20,6 +21,7 @@
++-#include "protocol.h"
++-#include "ota.h"
+++#include <hal/board/battery_warnings.h>
+++#include <stackchan/bridge/discovery.h>
++ #include "audio_service.h"
 + #include "device_state.h"
 + #include "device_state_machine.h"
 + #include "notify/notify_player.h"
-++#include <hal/board/battery_warnings.h>
+++#include "ota.h"
+++#include "protocol.h"
 + 
 + // Main event bits
 + #define MAIN_EVENT_SCHEDULE             (1 << 0)
-+@@ -112,6 +114,7 @@ public:
++@@ -70,7 +73,8 @@ public:
++ 
++     DeviceState GetDeviceState() const { return state_machine_.GetState(); }
++     bool IsVoiceDetected() const { return audio_service_.IsVoiceDetected(); }
++-    
+++    const stackchan::bridge::Route& BridgeRoute() const { return bridge_route_; }
+++
++     /**
++      * Request state transition
++      * Returns true if transition was successful
++@@ -112,6 +116,7 @@ public:
 +     void WakeWordInvoke(const std::string& wake_word);
 +     bool UpgradeFirmware(const std::string& url, const std::string& version = "");
 +     bool CanEnterSleepMode();
@@ -3132,7 +3681,17 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     void SendMcpMessage(const std::string& payload);
 +     void RegisterMcpBroadcastCallback(std::function<void(const std::string&)> callback);
 +     void SetAecMode(AecMode mode);
-+@@ -142,6 +145,13 @@ private:
++@@ -133,6 +138,9 @@ private:
++     std::mutex mutex_;
++     std::deque<std::function<void()>> main_tasks_;
++     std::unique_ptr<Protocol> protocol_;
+++    stackchan::bridge::Pairing pairing_;
+++    stackchan::bridge::Route bridge_route_;
+++    bool finding_bridge_ = false;
++     EventGroupHandle_t event_group_ = nullptr;
++     esp_timer_handle_t clock_timer_handle_ = nullptr;
++     DeviceStateMachine state_machine_;
++@@ -142,6 +150,13 @@ private:
 +     AudioService audio_service_;
 +     NotifyPlayer notify_player_;
 +     uint32_t notification_playback_id_ = 0;
@@ -3146,15 +3705,17 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     std::unique_ptr<Ota> ota_;
 + 
 +     std::function<void(const std::string&)> mcp_broadcast_callback_;
-+@@ -164,6 +174,7 @@ private:
++@@ -164,6 +179,9 @@ private:
 +     void HandleNetworkDisconnectedEvent();
 +     void HandleActivationDoneEvent();
 +     void HandleWakeWordDetectedEvent();
 ++    bool OpenAudioChannelForWake();
+++    void PrepareBridge(std::function<void()> resume);
+++    void FinishBridgeLookup(stackchan::bridge::Route route, std::function<void()> resume);
 +     void ContinueOpenAudioChannel(ListeningMode mode);
 +     void BeginWakeWordInvoke(const std::string& wake_word);
 +     void ContinueWakeWordInvoke(const std::string& wake_word);
-+@@ -171,6 +182,10 @@ private:
++@@ -171,6 +189,10 @@ private:
 +     void ConfigureWakeWordForListening();
 +     void StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles);
 +     void StopNotification();
@@ -3165,11 +3726,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     void HandleNotificationFinished(uint32_t playback_id, bool success);
 + 
 +     // Activation task (runs in background)
-+@@ -180,7 +195,6 @@ private:
++@@ -180,7 +202,6 @@ private:
       void CheckAssetsVersion();
       void CheckNewVersion();
       void InitializeProtocol();
-@@ -98,8 +509,462 @@ index f2b9a00..68f01d1 100644
+@@ -98,8 +635,462 @@ index f2b9a00..68f01d1 100644
       void SetListeningMode(ListeningMode mode);
       ListeningMode GetDefaultListeningMode() const;
       
@@ -3633,7 +4194,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  --- a/main/boards/common/esp_video.cc
  +++ b/main/boards/common/esp_video.cc
  @@ -1,6 +1,7 @@
-@@ -110,39 +975,41 @@ index 2f31a49..4cf6f63 100644
+@@ -110,39 +1101,41 @@ index 2f31a49..4cf6f63 100644
   #include <errno.h>
   #include <fcntl.h>
   #include <sys/ioctl.h>
@@ -3685,7 +4246,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
           return false;
       }
   
-@@ -151,7 +1018,7 @@ index 2f31a49..4cf6f63 100644
+@@ -151,7 +1144,7 @@ index 2f31a49..4cf6f63 100644
           struct v4l2_buffer buf = {};
           buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
           buf.memory = V4L2_MEMORY_MMAP;
@@ -3694,7 +4255,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
               ESP_LOGE(TAG, "VIDIOC_DQBUF failed");
               return false;
           }
-@@ -160,7 +1027,7 @@ index 2f31a49..4cf6f63 100644
+@@ -160,7 +1153,7 @@ index 2f31a49..4cf6f63 100644
               // 保存帧副本到PSRAM
               if (frame_.data) {
                   heap_caps_free(frame_.data);
@@ -3703,7 +4264,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
           }
       }
   
-@@ -170,9 +1037,31 @@ index 2f31a49..4cf6f63 100644
+@@ -170,9 +1163,31 @@ index 2f31a49..4cf6f63 100644
       // 显示预览图片
       auto display = Board::GetInstance().GetDisplay();
       if (display != nullptr) {
@@ -3738,7 +4299,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
   std::expected<std::string, std::string> EspVideo::Explain(const std::string& question) {
  +    std::lock_guard<std::recursive_mutex> lock(capture_mutex_);
  +    if (!frame_.data || frame_.len == 0)
-@@ -180,10 +1069,14 @@ index 2f31a49..4cf6f63 100644
+@@ -180,10 +1195,14 @@ index 2f31a49..4cf6f63 100644
       if (explain_url_.empty()) {
           return std::unexpected("Image explain URL or token is not set");
       }
@@ -3756,7 +4317,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  -    // We spawn a thread to encode the image to JPEG using optimized encoder (cost about 500ms and
  -    // 8KB SRAM)
  -    encoder_thread_ = std::thread([this, jpeg_queue]() {
-@@ -201,6 +1094,34 @@ index 2f31a49..4cf6f63 100644
+@@ -201,6 +1220,34 @@ index 2f31a49..4cf6f63 100644
  -                    if (chunk.data == nullptr) {
  -                        ESP_LOGE(TAG, "Failed to allocate %zu bytes for JPEG chunk", len);
  -                        chunk.len = 0;
@@ -3791,7 +4352,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  +    auto log_memory = [](const char* stage) {
  +        constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
  +        ESP_LOGI(
-@@ -211,108 +1132,47 @@ index 2f31a49..4cf6f63 100644
+@@ -211,108 +1258,47 @@ index 2f31a49..4cf6f63 100644
  +            static_cast<unsigned>(heap_caps_get_minimum_free_size(internal)),
  +            static_cast<unsigned>(heap_caps_get_largest_free_block(internal)),
  +            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
@@ -3920,7 +4481,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
           return std::unexpected("Failed to connect to explain URL");
       }
  +    log_memory("http_connected");
-@@ -325,16 +1185,66 @@ index 2f31a49..4cf6f63 100644
+@@ -325,16 +1311,66 @@ index 2f31a49..4cf6f63 100644
               return true;
           }
           return false;
@@ -3992,7 +4553,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
           return std::unexpected("Failed to upload photo");
       }
   
-@@ -354,7 +1264,7 @@ index 2f31a49..4cf6f63 100644
+@@ -354,7 +1390,7 @@ index 2f31a49..4cf6f63 100644
  +            if (result.empty())
  +                return std::unexpected("Empty image service response");
  +            ESP_LOGI(TAG, "Image explanation complete: jpeg_bytes=%u, response_bytes=%u",
@@ -4001,7 +4562,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  +            return result;
  +        }
  +        result.append(buffer, *count);
-@@ -371,27 +1281,37 @@ index 2f31a49..4cf6f63 100644
+@@ -371,27 +1407,37 @@ index 2f31a49..4cf6f63 100644
  +    return std::unexpected("Image service response timed out");
   }
  diff --git a/main/boards/common/esp_video.h b/main/boards/common/esp_video.h
@@ -4024,11 +4585,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 + #include <freertos/FreeRTOS.h>
 +-#include <freertos/queue.h>
 ++#include <freertos/task.h>
-+ 
+  
 + #include "camera.h"
 + #include "esp_video_init.h"
 + #include "jpg/image_to_jpeg.h"
-  
++ 
 +-struct JpegChunk {
 +-    uint8_t* data;
 +-    size_t len;
@@ -4045,7 +4606,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
           uint16_t height = 0;
           v4l2_pix_fmt_t format = 0;
       } frame_;
-@@ -402,8 +1322,16 @@ index f36d26a..0f3f383 100644
+@@ -402,8 +1448,16 @@ index f36d26a..0f3f383 100644
       v4l2_pix_fmt_t sensor_format_ = 0;
   #ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
       uint16_t sensor_width_ = 0;
@@ -4063,7 +4624,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  --- a/main/boards/common/i2c_device.cc
  +++ b/main/boards/common/i2c_device.cc
  @@ -52,3 +52,7 @@ esp_err_t I2cDevice::ResetBus(const char* reason) {
-@@ -415,7 +1343,7 @@ index 9d1ff25..a94807f 100644
+@@ -415,7 +1469,7 @@ index 9d1ff25..a94807f 100644
  +    return i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, length, 100);
  +}
  diff --git a/main/boards/common/i2c_device.h b/main/boards/common/i2c_device.h
@@ -4072,7 +4633,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  --- a/main/boards/common/i2c_device.h
  +++ b/main/boards/common/i2c_device.h
  @@ -15,6 +15,7 @@ protected:
-@@ -426,8 +1354,23 @@ index f20185a..2c339f8 100644
+@@ -426,8 +1480,23 @@ index f20185a..2c339f8 100644
       void ReadRegs(uint8_t reg, uint8_t* buffer, size_t length);
       esp_err_t ResetBus(const char* reason);
   };
@@ -4097,7 +4658,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  --- a/main/boards/common/wifi_board.h
  +++ b/main/boards/common/wifi_board.h
  @@ -29,7 +29,7 @@ protected:
-@@ -440,7 +1383,7 @@ index 7ee973c..8de99db 100644
+@@ -440,7 +1509,7 @@ index 7ee973c..8de99db 100644
       /**
        * WiFi connection timeout callback
  diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.cc b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
@@ -4106,7 +4667,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  --- a/main/boards/m5stack/core-s3/cores3_audio_codec.cc
  +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
  @@ -1,20 +1,24 @@
-@@ -523,7 +1466,7 @@ index 84c4af6..97339c3 100644
+@@ -523,7 +1592,7 @@ index 84c4af6..97339c3 100644
  +    return written;
   }
  diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.h b/main/boards/m5stack/core-s3/cores3_audio_codec.h
@@ -4115,7 +4676,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  --- a/main/boards/m5stack/core-s3/cores3_audio_codec.h
  +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.h
  @@ -25,8 +25,9 @@ private:
-@@ -538,8 +1481,128 @@ index 4b034b4..1028e73 100644
+@@ -538,11 +1607,150 @@ index 4b034b4..1028e73 100644
       virtual ~CoreS3AudioCodec();
   
       virtual void SetOutputVolume(int volume) override;
@@ -4241,11 +4802,34 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     uint32_t last_playback_position_ms_ = 0;
  diff --git a/main/ota.cc b/main/ota.cc
 -index 124d333..5d0c002 100644
-+index 124d33376b4974ca0b27736fa2dc53d7d23c1536..5d0c002f99b6414433792bf4049a6d5f259ef88e 100644
++index 124d33376b4974ca0b27736fa2dc53d7d23c1536..d68ae71247c2a1f279660a8dd7acc2521ea97dc1 100644
  --- a/main/ota.cc
  +++ b/main/ota.cc
- @@ -132,19 +132,12 @@ NetworkResult<> Ota::CheckVersion() {
-@@ -566,7 +1629,7 @@ index 124d333..5d0c002 100644
+-@@ -132,19 +132,12 @@ NetworkResult<> Ota::CheckVersion() {
++@@ -27,6 +27,7 @@
++ #define TAG "Ota"
++ 
++ Ota::Ota() {
+++    current_version_ = esp_app_get_description()->version;
++ #ifdef ESP_EFUSE_BLOCK_USR_DATA
++     // USER_DATA may contain board metadata instead of a textual serial number.
++     uint8_t serial_number[32] = {0};
++@@ -86,10 +87,8 @@ std::unique_ptr<Http> Ota::SetupHttp() {
++  */
++ NetworkResult<> Ota::CheckVersion() {
++     auto& board = Board::GetInstance();
++-    auto app_desc = esp_app_get_description();
++ 
++     // Check if there is a new firmware version available
++-    current_version_ = app_desc->version;
++     ESP_LOGI(TAG, "Current version: %s", current_version_.c_str());
++ 
++     std::string url = GetCheckVersionUrl();
++@@ -132,19 +131,12 @@ NetworkResult<> Ota::CheckVersion() {
+          return std::unexpected(NetworkError::ProtocolError());
+      }
+  
+@@ -566,7 +1774,7 @@ index 124d333..5d0c002 100644
           if (cJSON_IsString(challenge)) {
               activation_challenge_ = challenge->valuestring;
  diff --git a/main/ota.h b/main/ota.h
@@ -4254,7 +4838,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
  --- a/main/ota.h
  +++ b/main/ota.h
  @@ -21,7 +21,7 @@ public:
-@@ -598,3 +1661,207 @@ index eda3fd7..ce17ee5 100644
+@@ -598,3 +1806,219 @@ index eda3fd7..ce17ee5 100644
       bool has_serial_number_ = false;
       bool has_activation_challenge_ = false;
       std::string current_version_;
@@ -4282,7 +4866,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 + 
 + struct BinaryProtocol2 {
 +diff --git a/main/protocols/websocket_protocol.cc b/main/protocols/websocket_protocol.cc
-+index e0e3df9d1fbe1e0c770cc0ed1c14fee895c5e729..f47e24cf86db77f7de2829eb994ae14a5a32d3d2 100644
++index e0e3df9d1fbe1e0c770cc0ed1c14fee895c5e729..c80f7985102213944dcf59c10db99be2ae29454b 100644
 +--- a/main/protocols/websocket_protocol.cc
 ++++ b/main/protocols/websocket_protocol.cc
 +@@ -1,17 +1,22 @@
@@ -4308,7 +4892,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 + WebsocketProtocol::WebsocketProtocol() { event_group_handle_ = xEventGroupCreate(); }
 + 
 + WebsocketProtocol::~WebsocketProtocol() { vEventGroupDelete(event_group_handle_); }
-+@@ -73,6 +78,7 @@ bool WebsocketProtocol::IsAudioChannelOpened() const {
++@@ -73,19 +78,23 @@ bool WebsocketProtocol::IsAudioChannelOpened() const {
 + 
 + void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
 +     (void)send_goodbye;  // Websocket doesn't need to send goodbye message
@@ -4316,7 +4900,18 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     websocket_.reset();
 + }
 + 
-+@@ -86,6 +92,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
++ bool WebsocketProtocol::OpenAudioChannel() {
+++    const auto& bridge = Application::GetInstance().BridgeRoute();
+++    const bool discovered = !bridge.address.empty();
++     Settings settings("websocket", false);
++-    std::string url = settings.GetString("url");
++-    std::string token = settings.GetString("token");
++-    int version = settings.GetInt("version");
+++    std::string url = discovered ? bridge.websocket() : settings.GetString("url");
+++    std::string token = discovered ? bridge.voice : settings.GetString("token");
+++    int version = discovered ? 3 : settings.GetInt("version");
++     if (version != 0) {
++         version_ = version;
 +     }
 + 
 +     error_occurred_ = false;
@@ -4324,7 +4919,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 + 
 +     auto network = Board::GetInstance().GetNetwork();
 +     websocket_ = network->CreateWebSocket(1);
-+@@ -108,34 +115,37 @@ bool WebsocketProtocol::OpenAudioChannel() {
++@@ -108,34 +117,37 @@ bool WebsocketProtocol::OpenAudioChannel() {
 +     websocket_->OnData([this](const char* data, size_t len, bool binary) {
 +         if (binary) {
 +             if (on_incoming_audio_ != nullptr) {
@@ -4385,7 +4980,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +                 }
 +             }
 +         } else {
-+@@ -160,17 +170,39 @@ bool WebsocketProtocol::OpenAudioChannel() {
++@@ -160,17 +172,40 @@ bool WebsocketProtocol::OpenAudioChannel() {
 + 
 +     websocket_->OnDisconnected([this]() {
 +         ESP_LOGI(TAG, "Websocket disconnected");
@@ -4414,7 +5009,8 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 ++        }
 ++        ESP_LOGE(TAG, "Failed to connect to websocket server (retries used: %d/%d): %s", retry,
 ++                 kRetries, connected.error().ToString().c_str());
-++        if (retry == kRetries) {
+++        // A discovered ticket is single-use. The next wake obtains a fresh route and ticket.
+++        if (discovered || retry == kRetries) {
 ++            SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
 ++            return false;
 ++        }
@@ -4430,7 +5026,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     }
 + 
 +     // Send hello message to describe the client
-+@@ -197,15 +229,18 @@ bool WebsocketProtocol::OpenAudioChannel() {
++@@ -197,15 +232,18 @@ bool WebsocketProtocol::OpenAudioChannel() {
 + }
 + 
 + std::string WebsocketProtocol::GetHelloMessage() {
@@ -4450,7 +5046,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..741bf5d7175d838106ed920c904d8dfa
 +     cJSON_AddItemToObject(root, "features", features);
 +     AddTextFontCapabilities(root);
 +     cJSON_AddStringToObject(root, "transport", "websocket");
-+@@ -239,6 +274,11 @@ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
++@@ -239,6 +277,11 @@ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
 +         ESP_LOGI(TAG, "Session ID: %s", session_id_.c_str());
 +     }
 + 

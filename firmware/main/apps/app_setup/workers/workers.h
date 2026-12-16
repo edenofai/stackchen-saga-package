@@ -348,6 +348,16 @@ private:
  * @brief
  *
  */
+class BridgePairingWorker : public WorkerBase {
+public:
+    BridgePairingWorker();
+
+private:
+    std::unique_ptr<uitk::lvgl_cpp::Container> _panel;
+    std::unique_ptr<uitk::lvgl_cpp::Label> _title, _code;
+    std::unique_ptr<uitk::lvgl_cpp::Button> _confirm, _manual, _back;
+};
+
 class XiaozhiGeneralWorker : public WorkerBase {
 public:
     XiaozhiGeneralWorker();

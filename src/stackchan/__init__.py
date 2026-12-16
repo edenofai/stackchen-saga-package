@@ -1,6 +1,7 @@
 """StackChan voice agent with local speech and a XiaoZhi server."""
 
 import argparse
+import asyncio
 import logging
 import os
 import sys
@@ -21,6 +22,7 @@ def main():
     from aiohttp import web
 
     from .admin import Admin
+    from .discovery import advertise
     from .memory import People
     from .prompts import PromptError, Prompts
     from .server import make_app
@@ -46,6 +48,19 @@ def main():
     people = People(settings.path("people"))
     backend = Local(Speech(settings.path("models"), settings.path("voices")), prompts, settings.path("memory"), people)
     console = row("Console", f"http://127.0.0.1:{settings.server.port}/admin")
-    web.run_app(make_app(token, backend, Admin(prompts, people, log=log)), host=settings.server.host,
-                port=settings.server.port, access_log=None,
-                print=lambda _: announce(console))  # once the port is open, for aiohttp's banner
+    app = make_app(token, backend, Admin(prompts, people, log=log))
+    registration = None
+
+    def listening(_):
+        nonlocal registration
+        announce(console)
+        if settings.server.host not in ("localhost", "::1") and not settings.server.host.startswith("127."):
+            registration = asyncio.create_task(advertise(settings.server.port))
+
+    async def withdraw(app):
+        if registration:
+            registration.cancel()
+            await asyncio.gather(registration, return_exceptions=True)
+
+    app.on_shutdown.append(withdraw)
+    web.run_app(app, host=settings.server.host, port=settings.server.port, access_log=None, print=listening)

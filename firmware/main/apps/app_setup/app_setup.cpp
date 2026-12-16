@@ -84,6 +84,12 @@ void AppSetup::onOpen()
                   _need_warm_reset = true;
                   _worker          = std::make_unique<XiaozhiGeneralWorker>();
               }},
+             {"Pair bridge",
+              [&]() {
+                  _destroy_menu    = true;
+                  _need_warm_reset = true;
+                  _worker          = std::make_unique<BridgePairingWorker>();
+              }},
              {"Power Saving",
               [&]() {
                   _destroy_menu    = true;

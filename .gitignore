@@ -9,6 +9,8 @@ __pycache__/
 !.env.example
 .device-backup/
 /.device-backups/
+bridge-pairings.json
+.bridge-pairings.json.*
 
 # Downloaded speech models and conversation history
 models/

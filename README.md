@@ -41,7 +41,7 @@ Saga v0.2 builds on the first release. The current source also includes Adam’s
 
 - **Reworked amber expressions.** Thinking glances up, Tired’s lids droop and recover, and Neutral glances to either side. A blink marks most changes of expression.
 - **Sleep and wake.** Adam’s eyes close as soon as he enters standby. His face rises and falls gently, and he makes small head turns now and then. The “Zzz…” bubble appears only in power saving. On wake, the Tired face shows six dots (`......`) while the bridge connects.
-- **Bridge retries.** If the bridge is unreachable at startup or when opening a voice session, the robot retries after waits of 5, 10, and 30 seconds.
+- **Bridge discovery.** The current firmware finds a paired Mac with Bonjour and checks its address on wake. Manual connections retry after 5, 10, and 30 seconds.
 - **Robot-local time.** The firmware shares the robot’s time zone so the bridge can be hosted anywhere.
 
 To build and install Saga on your StackChan, follow the [firmware build guide](firmware/README.md).
@@ -100,9 +100,19 @@ Under **Settings → Tools → Web search**, enable search and choose DuckDuckGo
 
 ### Chapter 3. Make contact
 
-1. Put the Mac and robot on the same trusted LAN. StackChan reaches the bridge over 2.4 GHz Wi-Fi on TCP port `12800` by default. Allow incoming connections if macOS asks.
+Put the Mac and robot on the same trusted LAN. StackChan uses 2.4 GHz Wi-Fi. Allow incoming connections if macOS asks.
 
-2. Set the robot’s XiaoZhi **OTA URL** (`wifi` → `ota_url` in NVS) using your Mac’s LAN IPv4 address and the token from `.env`. [XiaoZhi firmware lookup](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/ota.cc#L51)
+#### Pair once with Bonjour
+
+1. Install [Saga firmware built from this checkout](firmware/README.md). On StackChan, open **Setup → AI.Agent → Pair bridge**.
+2. In the [Mac console](http://127.0.0.1:12800/admin), sign in with `STACKCHAN_TOKEN`. Open **Home → Bridge pairing**, enter the code on the robot, and click **Pair**.
+3. Tap **Confirm new pairing** on StackChan and exit Setup. Open **AI.AGENT** and tap Adam’s screen, or say **“Hi StackChan”** with factory assets or [**“Hi Adam”**](#experimental-hi-adam-wake-phrase) with the experimental assets. **Home** shows him as connected during a voice session.
+
+Bonjour advertises `_stackchan._tcp.local.` on the bridge’s listening port (default `12800`). Adam verifies the bridge and searches again if its address changes. Existing manual setups with a matching token can discover the updated bridge automatically. **Forget** revokes a console pairing. Keep `bridge-pairings.json` private alongside `.env`.
+
+#### Manual setup
+
+For stock firmware, older releases, or networks that filter multicast, set the robot’s XiaoZhi **OTA URL** (`wifi` → `ota_url` in NVS) using your Mac’s LAN IPv4 address and the token from `.env`. On paired firmware, select **Pair bridge → Use manual URL**.
 
    ```text
    http://<MAC-LAN-IP>:12800/xiaozhi/ota/<STACKCHAN_TOKEN>
@@ -110,9 +120,7 @@ Under **Settings → Tools → Web search**, enable search and choose DuckDuckGo
 
    Over USB, follow **Method A**’s manual steps. Back up NVS first because the sample CSV replaces the entire partition, including saved Wi-Fi settings. Use your device’s reported partition size, put the full URL above (including the token) in the `ota_url,data,string,...` row, and keep your backup to undo the change. [USB setup guide](https://github.com/rudyll/stackchan-ai-server#method-a--write-nvs-key-recommended) · [Espressif partition tool](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/partition-tables.html#partition-tool-parttool-py)
 
-3. Install the Saga firmware for Adam’s expressions, lip-sync, and movements. His experimental wake phrase also requires a separate assets image. Stock firmware still works with the bridge for voice conversations. [Firmware build guide](firmware/README.md) · [“Hi Adam” setup](#experimental-hi-adam-wake-phrase)
-
-4. Open **AI.AGENT**, then tap Adam’s screen or say **“Hi Adam”** with the wake assets installed (**“Hi StackChan”** with factory assets). The console’s **Home** page shows him as connected during a voice session. [Console](#chapter-5-tune-adam) · [M5Stack AI.AGENT guide](https://docs.m5stack.com/en/StackChan#ai-agent)
+Open [**AI.AGENT**](https://docs.m5stack.com/en/StackChan#ai-agent) and tap the screen to connect.
 
 ### Chapter 4. Try a scene
 

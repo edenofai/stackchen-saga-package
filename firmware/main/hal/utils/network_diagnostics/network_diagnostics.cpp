@@ -4,6 +4,7 @@
 #include <hal/hal.h>
 #include <board.h>
 #include <settings.h>
+#include <stackchan/bridge/discovery.h>
 #include <system_info.h>
 #include <assets/lang_config.h>
 #include <ssid_manager.h>
@@ -341,11 +342,21 @@ void NetworkDiagnostics::run(const std::shared_ptr<State>& state)
     Settings settings("wifi", false);
     auto url = settings.GetString("ota_url");
     if (url.empty()) url = CONFIG_OTA_URL;
-    auto& board                   = Board::GetInstance();
-    const Headers xiaozhi_headers = {{"Activation-Version", "1"},     {"Device-Id", SystemInfo::GetMacAddress()},
-                                     {"Client-Id", board.GetUuid()},  {"User-Agent", SystemInfo::GetUserAgent()},
-                                     {"Accept-Language", Lang::CODE}, {"Content-Type", "application/json"}};
-    auto xiaozhi                  = probe(url, xiaozhi_headers, board.GetSystemInfoJson(), true, state->cancelled);
+    const auto pairing = stackchan::bridge::ReadPairing(url);
+    const auto route   = stackchan::bridge::Resolve(pairing.key, {});
+    if (state->cancelled) return;
+    ServiceResult xiaozhi;
+    if (!route.address.empty()) {
+        xiaozhi = {Status::Available, "Verified bridge: " + route.address};
+    } else if (pairing.required) {
+        xiaozhi = {Status::Failed, "Paired bridge not found. Check the Mac and Wi-Fi."};
+    } else {
+        auto& board           = Board::GetInstance();
+        const Headers headers = {{"Activation-Version", "1"},     {"Device-Id", SystemInfo::GetMacAddress()},
+                                 {"Client-Id", board.GetUuid()},  {"User-Agent", SystemInfo::GetUserAgent()},
+                                 {"Accept-Language", Lang::CODE}, {"Content-Type", "application/json"}};
+        xiaozhi               = probe(url, headers, board.GetSystemInfoJson(), true, state->cancelled);
+    }
     {
         std::lock_guard<std::mutex> lock(state->mutex);
         state->results.xiaozhi = std::move(xiaozhi);
