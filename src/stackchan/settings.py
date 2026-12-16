@@ -68,6 +68,14 @@ def cloud_model():
                  description="Choose a model with tool calling and vision for photos.")
 
 
+CloudEffort = Literal["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+
+def cloud_reasoning():
+    return Field("default", title="Reasoning",
+                 description="Choose a lower level for faster replies. Model default lets the model decide.")
+
+
 class LanguageModel(Section):
     provider: Literal["openai", "anthropic", "gemini", "local"] = Field("local", title="Provider")
     base_url: str = Field("http://127.0.0.1:1234/v1", title="Base URL",
@@ -80,8 +88,10 @@ class LanguageModel(Section):
     gemini_model: str = cloud_model()
     reasoning: Literal["not supported", "none", "low", "medium", "high"] = Field(
         "low", title="Reasoning",
-        description="How much the model thinks before it replies. Higher levels think longer. Choose not supported "
-                    "for a server that rejects reasoning_effort.")
+        description="Choose a lower level for faster replies. Use Server default if your server rejects reasoning_effort.")
+    openai_reasoning: CloudEffort = cloud_reasoning()
+    anthropic_reasoning: CloudEffort = cloud_reasoning()
+    gemini_reasoning: CloudEffort = cloud_reasoning()
 
     @field_validator("base_url")
     @classmethod

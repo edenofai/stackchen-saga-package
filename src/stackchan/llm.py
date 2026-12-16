@@ -4,6 +4,8 @@ import asyncio
 import os
 import re
 import time
+from functools import cache
+from importlib import import_module
 from typing import NamedTuple
 
 from aiohttp import ClientError, ClientSession
@@ -23,6 +25,57 @@ CLOUD = {
 TIMEOUT = 5  # seconds to wait for the model list
 LIST_TTL = {"local": 10, **dict.fromkeys(CLOUD, 60)}
 GEMINI_API_VERSION = "v1beta"
+GEMINI_25_BUDGETS = {"low": 1024, "medium": 4096, "high": 8192}
+
+
+@cache
+def _profiles(provider):
+    # Read LangChain's bundled profiles without constructing a client for every model.
+    package = "google_genai" if provider == "gemini" else provider
+    try:
+        return import_module(f"langchain_{package}.data._profiles")._PROFILES
+    except (ImportError, AttributeError):
+        # A package update can move the private registry. Leave effort at the model default.
+        return {}
+
+
+def _uses_budget(provider, model):
+    return provider == "gemini" and model.startswith("gemini-2.5-")
+
+
+def reasoning_levels(provider, model):
+    """Levels the picker can offer and the agent can safely send."""
+    if _uses_budget(provider, model):
+        return list(GEMINI_25_BUDGETS)
+    if provider == "openai":
+        model = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model)
+        # Some OpenAI profiles omit effort levels or advertise levels the endpoint rejects.
+        if model == "gpt-5-pro" or "-chat-" in model:
+            return []
+        if model in ("gpt-5.2-pro", "gpt-5.4-pro", "gpt-5.5-pro"):
+            return ["medium", "high", "xhigh"]
+        if model == "gpt-6.1-sol":
+            return ["low", "medium", "high", "xhigh", "max"]
+        if model == "gpt-6.1-terra":
+            return ["none", "low", "medium", "high", "xhigh", "max"]
+        if model in ("o1", "o3", "o3-mini", "o4-mini"):
+            return ["low", "medium", "high"]
+    return _profiles(provider).get(model, {}).get("reasoning_effort_levels", [])
+
+
+def reasoning_choices(provider, models):
+    return {model: levels for model in models if model and (levels := reasoning_levels(provider, model))}
+
+
+def reasoning_params(config):
+    if config.provider == "local":
+        return {} if config.reasoning == "not supported" else {"reasoning_effort": config.reasoning}
+    effort = getattr(config, f"{config.provider}_reasoning")
+    if effort == "default" or effort not in reasoning_levels(config.provider, config.model):
+        return {}
+    if _uses_budget(config.provider, config.model):
+        return {"thinking_budget": GEMINI_25_BUDGETS[effort]}
+    return {"reasoning_effort": effort}
 
 
 class ModelError(RuntimeError):

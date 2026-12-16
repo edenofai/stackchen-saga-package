@@ -11,7 +11,10 @@
     "openai_model": "gpt-6-luna",
     "anthropic_model": "",
     "gemini_model": "",
-    "reasoning": "low"
+    "reasoning": "low",
+    "openai_reasoning": "default",
+    "anthropic_reasoning": "default",
+    "gemini_reasoning": "default"
   },
   "speech": {
     "asr": "mlx-community/Qwen3-ASR-1.7B-8bit",

@@ -28,7 +28,7 @@ async def chat_model(config):
         from anthropic import AsyncAnthropic
 
         async with AsyncAnthropic(base_url=url, api_key=key) as client:
-            yield claude.ChatAnthropic(model=config.model, async_client=client)
+            yield claude.ChatAnthropic(model=config.model, async_client=client, **llm.reasoning_params(config))
         return
 
     if config.provider == "gemini":
@@ -36,19 +36,16 @@ async def chat_model(config):
         # A bare ID lets the Google SDK prepend a Vertex publisher path from the environment.
         model = "models/" + config.model.removeprefix("models/")
         chat = gemini.ChatGoogleGenerativeAI(model=model, api_key=key, base_url=url, vertexai=False,
-                                             api_version=llm.GEMINI_API_VERSION, use_interactions_api=False)
+                                             api_version=llm.GEMINI_API_VERSION, use_interactions_api=False,
+                                             **llm.reasoning_params(config))
         async with contextlib.aclosing(chat):
             yield chat
         return
 
-    if config.provider == "openai":
-        # Keep conversation state in the bridge's checkpointer.
-        chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, use_responses_api=True, store=False)
-    else:
-        effort = None if config.reasoning == "not supported" else config.reasoning
-        # Local servers expose Chat Completions even for names LangChain routes to Responses.
-        chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, use_responses_api=False,
-                          reasoning_effort=effort)
+    # Keep state in the bridge's checkpointer. Local servers expose Chat Completions.
+    cloud = config.provider == "openai"
+    chat = ChatOpenAI(model=config.model, base_url=url, api_key=key, use_responses_api=cloud,
+                      store=False if cloud else None, **llm.reasoning_params(config))
     try:
         yield chat
     finally:

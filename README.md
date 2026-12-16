@@ -89,7 +89,7 @@ The first start downloads missing speech weights to `models/` and warms them up 
 2. In the [console](#chapter-5-tune-adam), open **Settings → Language Model** and choose a provider. For **Local**, enter the **Base URL** (e.g. `http://127.0.0.1:11434/v1` for Ollama).
 3. Choose a model with **tool calling** and, for camera questions, **vision**. Click **Save settings** to use it in the next conversation.
 
-The console loads available models automatically and remembers your last choice for each provider. If your local server rejects `reasoning_effort`, set **Reasoning** to **not supported**.
+The console remembers your model and **Reasoning** level for each provider. For faster replies, try **Low** or **None** where available. If your local server rejects `reasoning_effort`, choose **Server default**.
 
 > [!NOTE]
 > Cloud providers receive conversation history, prompts including people’s notes, tool results, and any photos Adam takes. Microphone audio stays on your Mac.
@@ -156,7 +156,7 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 
 - **Memory** lists the people Adam knows. The bridge adds each person’s name and notes to the system prompt from the next conversation. Wake Adam, wait for his greeting, then press **Record** for each of the five sentences and read it aloud in any language. He stays quiet while his microphone records. Each sample stops when you pause and shows how many seconds of speech it captured. You can retry or skip a sentence that fails. The first new sample replaces the old voiceprint when you record again.
 
-- **Settings** edits `settings.json`. Choose the server address, language model provider, model, local reasoning effort, and speech models and voices. **Speech** lets you preview voices with **Test** and toggle the speech bubble. Under **Tools**, switch **Take photo** and **Web search** on or off and choose a search provider. Robot timings and head limits stay in code. Saved settings apply from the next conversation. Server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
+- **Settings** edits `settings.json`. Choose the server address, language model provider, model, reasoning level, and speech models and voices. **Speech** lets you preview voices with **Test** and toggle the speech bubble. Under **Tools**, switch **Take photo** and **Web search** on or off and choose a search provider. Robot timings and head limits stay in code. Saved settings apply from the next conversation. Server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)
 

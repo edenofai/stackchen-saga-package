@@ -4,7 +4,7 @@ import subprocess
 import sys
 import unittest
 
-from stackchan import settings as config
+from stackchan import llm, settings as config
 from stackchan.prompts import REGISTRY, PromptError, Prompts, check
 from stackchan.settings import (ASR_MODELS, TTS_MODELS, Conflict, Invalid, SettingsError, SettingsFile, etag, kokoro,
                                 list_voices, load, schema, settings)
@@ -122,7 +122,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(found.stdout.strip(), str(file.resolve()))
 
     def test_reasoning_defaults_to_low(self):
-        """A settings.json from before the reasoning setting still loads, thinking a little before each reply."""
+        """The old local reasoning preference stays local."""
         data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
         del data["llm"]["reasoning"]
         self.assertEqual(config.validate(data).llm.reasoning, "low")
@@ -130,6 +130,24 @@ class SettingsTest(unittest.TestCase):
                          "not supported")
         with self.assertRaises(Invalid):
             config.validate({**data, "llm": {**data["llm"], "reasoning": "maximum"}})
+
+    def test_cloud_reasoning_defaults_and_model_changes(self):
+        for provider, model, effort in [
+            ("openai", "gpt-6-luna", "none"),
+            ("openai", "gpt-5-mini-2025-08-07", "minimal"),
+            ("anthropic", "claude-sonnet-4-6", "low"),
+            ("gemini", "gemini-3-flash-preview", "minimal"),
+        ]:
+            with self.subTest(provider=provider, model=model):
+                data = {"provider": provider, f"{provider}_model": model, "reasoning": "high"}
+                self.assertEqual(llm.reasoning_params(config.LanguageModel(**data)), {})
+                data[f"{provider}_reasoning"] = effort
+                self.assertEqual(llm.reasoning_params(config.LanguageModel(**data)), {"reasoning_effort": effort})
+                data[f"{provider}_model"] = "unknown"
+                self.assertEqual(llm.reasoning_params(config.LanguageModel(**data)), {})
+        self.assertNotIn("none", llm.reasoning_levels("openai", "gpt-5-mini"))
+        self.assertNotIn("low", llm.reasoning_levels("openai", "gpt-5.4-pro"))
+        self.assertNotIn("medium", llm.reasoning_levels("gemini", "gemini-3-pro-preview"))
 
     def test_base_url_defaults_to_lm_studio(self):
         """A settings.json from before the base_url setting still loads, with LM Studio's server as before."""

@@ -380,7 +380,10 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "cloud-key", "LLM_API_KEY": "local-key"}))
         path = "/admin/api/models?provider=openai&url=http://127.0.0.1:9/v1"
         for _, body, _ in await asyncio.gather(self.api("GET", path), self.api("GET", path)):
-            self.assertEqual(body, {"models": ["gpt-4.1-mini", "gpt-5", "o3-mini"]})
+            self.assertEqual(body["models"], ["gpt-4.1-mini", "gpt-5", "o3-mini"])
+            self.assertNotIn("gpt-4.1-mini", body["reasoning"])
+            self.assertEqual(body["reasoning"]["gpt-5"], ["minimal", "low", "medium", "high"])
+            self.assertEqual(body["reasoning"]["o3-mini"], ["low", "medium", "high"])
         self.assertEqual(requests, 1)
         for key in ("wrong-secret", ""):
             os.environ["OPENAI_API_KEY"] = key
@@ -424,7 +427,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             with mock.patch.dict(llm.CLOUD, {provider: cloud}), mock.patch.dict(os.environ, {cloud.key_env: ""}):
                 self.assertIn(cloud.key_env, (await self.api("GET", path))[1]["error"])
                 os.environ[cloud.key_env] = key
-                self.assertEqual((await self.api("GET", path))[1], {"models": expected})
+                self.assertEqual((await self.api("GET", path))[1]["models"], expected)
 
     async def test_repeated_model_cursor_stops_without_caching_partial_results(self):
         requests = []
@@ -443,7 +446,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
                 path = "/admin/api/models?provider=anthropic"
                 self.assertEqual((await self.api("GET", path))[1]["models"], [])
                 self.assertEqual(requests, [None, "a"])
-                self.assertEqual((await self.api("GET", path))[1], {"models": ["b"]})
+                self.assertEqual((await self.api("GET", path))[1]["models"], ["b"])
 
     async def test_bad_model_list_request_is_not_reported_as_denied_access(self):
         async def models(request):
@@ -506,7 +509,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         status, _, tag = await self.api("PUT", path, {"data": data}, tag)
         self.assertEqual(status, 200)
         local = self.running.llm.model
-        data["llm"].update(provider="openai", openai_model="gpt-5-mini")
+        data["llm"].update(provider="openai", openai_model="gpt-5-mini", openai_reasoning="minimal")
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
             status, error, _ = await self.api("PUT", path, {"data": data}, tag)
             self.assertEqual(status, 400)
@@ -522,6 +525,10 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.api("PUT", path, {"data": data}, tag))[0], 200)
         self.assertEqual(self.running.llm.model, local)
         self.assertEqual(self.running.llm.openai_model, "gpt-5-mini")
+        self.assertEqual(self.running.llm.openai_reasoning, "minimal")
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            _, offline, _ = await self.api("GET", "/admin/api/models?provider=openai")
+            self.assertIn("minimal", offline["reasoning"]["gpt-5-mini"])
 
     async def test_models(self):
         self.enterContext(mock.patch.dict(os.environ, {"LLM_API_KEY": "local-key", "OPENAI_API_KEY": "cloud-key"}))

@@ -94,6 +94,21 @@ export async function load() {
   loadSettings(await api("/admin/api/settings"));
 }
 
+function syncReasoning(modelChanged = false) {
+  const { provider = "local" } = draft.llm || {};
+  if (provider === "local") return;
+  const model = draft.llm[`${provider}_model`];
+  const levels = fields.get(`llm.${provider}_model`).reasoning?.[model] || [];
+  const name = `${provider}_reasoning`;
+  const field = fields.get(`llm.${name}`);
+  field.box.hidden = !levels.length;
+  field.options ??= [...field.control.options];
+  put(field.control, field.options.filter(({ value }) => value === "default" || levels.includes(value)));
+  const value = levels.includes(draft.llm[name]) ? draft.llm[name] : "default";
+  field.control.value = value;
+  if (modelChanged) draft.llm[name] = value;
+}
+
 // Update only the active model picker so its validation message survives a slow lookup.
 async function relist() {
   const { provider = "local", base_url = "" } = draft.llm || {};
@@ -103,6 +118,8 @@ async function relist() {
   for (const option of fields.get("llm.provider").control.options) {
     const field = fields.get(`llm.${option.value}_model`);
     if (field) field.box.hidden = option.value !== provider;
+    const reasoning = fields.get(`llm.${option.value}_reasoning`);
+    if (reasoning) reasoning.box.hidden = true;
   }
 
   const request = ++modelRequest;
@@ -135,6 +152,8 @@ async function relist() {
     control.prepend(h("option", { value: saved }, error ? saved : `${saved} (not listed)`));
   }
   control.value = saved;
+  active.reasoning = result.reasoning;
+  syncReasoning();
   if (error) {
     put(note, error, " ", subtle("Retry", relist));
     note.hidden = false;
@@ -177,6 +196,7 @@ function setValue(path, value) {
     if (value !== "local") clearError(["llm", "base_url"]);
     relist();
   }
+  if (key.startsWith("llm.") && key.endsWith("_model")) syncReasoning(true);
   if (key === "speech.tts") {
     stopPreview();
     syncSpeech();

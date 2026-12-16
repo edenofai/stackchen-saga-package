@@ -46,13 +46,61 @@
         },
         "reasoning": {
           "default": "low",
-          "description": "How much the model thinks before it replies. Higher levels think longer. Choose not supported for a server that rejects reasoning_effort.",
+          "description": "Choose a lower level for faster replies. Use Server default if your server rejects reasoning_effort.",
           "enum": [
             "not supported",
             "none",
             "low",
             "medium",
             "high"
+          ],
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "openai_reasoning": {
+          "default": "default",
+          "description": "Choose a lower level for faster replies. Model default lets the model decide.",
+          "enum": [
+            "default",
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "anthropic_reasoning": {
+          "default": "default",
+          "description": "Choose a lower level for faster replies. Model default lets the model decide.",
+          "enum": [
+            "default",
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "title": "Reasoning",
+          "type": "string"
+        },
+        "gemini_reasoning": {
+          "default": "default",
+          "description": "Choose a lower level for faster replies. Model default lets the model decide.",
+          "enum": [
+            "default",
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
           ],
           "title": "Reasoning",
           "type": "string"

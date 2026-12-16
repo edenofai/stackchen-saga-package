@@ -578,24 +578,28 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(upstream.close)
         self.enterContext(mock.patch.dict(llm.CLOUD, openai=llm.CLOUD["openai"]._replace(url=str(upstream.make_url("/v1")))))
         self.enterContext(mock.patch.dict(os.environ, {"OPENAI_API_KEY": "cloud-key", "LLM_API_KEY": "local-key"}))
-        self.enterContext(self.saved(provider="openai", openai_model="gpt-5-mini"))
-        async with asyncio.timeout(10):
-            device, _ = await self.connect([])
-            await self.say(device, "Hi.")
-            await self.reply(device)
-            await device.close()
-        request, = self.requests
-        self.assertEqual(request["model"], "gpt-5-mini")
+        for model, effort in [("gpt-5-mini", "default"), ("gpt-6-luna", "none"), ("gpt-4.1-mini", "low")]:
+            with self.saved(provider="openai", openai_model=model, openai_reasoning=effort):
+                async with asyncio.timeout(10):
+                    device, _ = await self.connect([])
+                    await self.say(device, "Hi.")
+                    await self.reply(device)
+                    await device.close()
+            self.assertEqual(self.requests[-1]["model"], model)
+        default, request, unsupported = self.requests
+        self.assertNotIn("reasoning", default)
+        self.assertEqual(request["reasoning"], {"effort": "none"})
+        self.assertNotIn("reasoning", unsupported)
         self.assertFalse(request["store"])
-        self.assertNotIn("reasoning", request)
         self.assertIn("speak", [tool["name"] for tool in request["tools"]])
-        self.assertEqual(self.speech.spoken, [("Hello!", "english")])
+        self.assertEqual(self.speech.spoken, [("Hello!", "english")] * 3)
 
     async def test_claude_and_gemini_stream_speak_tool_calls(self):
         async def claude(request):
             self.assertEqual(request.headers["Authorization"], "Bearer claude-key")
             body = await request.json()
             self.assertEqual(body["model"], "claude-sonnet-4-6")
+            self.requests.append(body)
             self.assertIn("speak", [tool["name"] for tool in body["tools"]])
             events = [
                 {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
@@ -614,6 +618,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         async def gemini(request):
             self.assertEqual(request.headers["x-goog-api-key"], "gemini-key")
             body = await request.json()
+            self.requests.append(body)
             self.assertIn("speak", [f["name"] for tool in body["tools"] for f in tool["functionDeclarations"]])
             self.assertIn("Hello from Claude!", json.dumps(body["contents"]))
             part = {"functionCall": {"name": "speak", "args": {"text": "Hello from Gemini!"}}}
@@ -623,6 +628,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         server = web.Application()
         server.router.add_post("/v1/messages", claude)
         server.router.add_post("/v1beta/models/gemini-2.5-flash:streamGenerateContent", gemini)
+        server.router.add_post("/v1beta/models/gemini-3-flash-preview:streamGenerateContent", gemini)
         upstream = TestServer(server)
         await upstream.start_server()
         self.addAsyncCleanup(upstream.close)
@@ -631,7 +637,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             cloud = llm.CLOUD[provider]._replace(url=str(upstream.make_url("")).rstrip("/"))
             os.environ[cloud.key_env] = key
             self.speech.spoken.clear()
-            with mock.patch.dict(llm.CLOUD, {provider: cloud}), self.saved(provider=provider, **{f"{provider}_model": model}):
+            options = {f"{provider}_model": model, f"{provider}_reasoning": "low"}
+            with mock.patch.dict(llm.CLOUD, {provider: cloud}), self.saved(provider=provider, **options):
                 async with asyncio.timeout(15):
                     device, _ = await self.connect([])
                     await self.say(device, "Hi.")
@@ -643,7 +650,11 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         await check_reply("gemini", "gemini-2.5-flash", "gemini-key")
         # The robot uses the same Gemini API as the picker even on a Mac configured for Vertex AI.
         with mock.patch.dict(os.environ, GOOGLE_GENAI_USE_VERTEXAI="true", GOOGLE_GENAI_API_VERSION="v1"):
-            await check_reply("gemini", "gemini-2.5-flash", "gemini-key")
+            await check_reply("gemini", "gemini-3-flash-preview", "gemini-key")
+        claude_request, flash, preview = self.requests
+        self.assertEqual(claude_request["output_config"]["effort"], "low")
+        self.assertEqual(flash["generationConfig"]["thinkingConfig"], {"thinking_budget": 1024})
+        self.assertEqual(preview["generationConfig"]["thinkingConfig"], {"thinking_level": "LOW"})
 
     async def test_saved_model_applies_from_the_next_conversation(self):
         async with asyncio.timeout(10):

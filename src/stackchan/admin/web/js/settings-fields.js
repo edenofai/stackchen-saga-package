@@ -3,12 +3,16 @@ import { h } from "./ui.js";
 
 const PROVIDER_LABELS = { openai: "ChatGPT", anthropic: "Claude", gemini: "Gemini", local: "Local" };
 const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
+const REASONING_LABELS = { "not supported": "Server default", default: "Model default", none: "None",
+                           minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
 // Keep saved values selectable even when a server no longer lists them.
 function choices(key, node, value, ctx) {
   let options;
   if (key === "llm.provider") {
     options = node.enum.map((value) => ({ value, label: PROVIDER_LABELS[value] }));
+  } else if (key === "llm.reasoning" || key.endsWith("_reasoning")) {
+    options = node.enum.map((value) => ({ value, label: REASONING_LABELS[value] }));
   } else if (key === "tools.search_provider") {
     options = node.enum.map((option) => {
       const disabled = option === "tavily" && !ctx.tavilyAvailable;

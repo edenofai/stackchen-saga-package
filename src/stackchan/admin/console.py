@@ -171,11 +171,18 @@ class Admin:
 
     async def models(self, request):
         """List models for the draft provider. Only Local uses the draft URL."""
+        provider = request.query.get("provider", "local")
         try:
-            listed = await self.backend.models.list(request.query.get("provider", "local"), request.query.get("url", ""))
+            listed = await self.backend.models.list(provider, request.query.get("url", ""))
+            result = {"models": listed}
         except llm.ModelError as exc:
-            return web.json_response({"models": [], "error": str(exc)})
-        return web.json_response({"models": listed})
+            result = {"models": [], "error": str(exc)}
+        if provider in llm.CLOUD:
+            # Include the saved model even when discovery is offline.
+            saved_model = getattr(self.running.llm, f"{provider}_model")
+            result["reasoning"] = await asyncio.to_thread(llm.reasoning_choices, provider,
+                                                         [*result["models"], saved_model])
+        return web.json_response(result)
 
     async def test_speech(self, request):
         """Generate a short WAV sample for the draft TTS model and voice."""
