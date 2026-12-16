@@ -9,7 +9,9 @@ namespace stackchan::show {
 // All operations run under the LVGL lock, including the tap and timer callbacks.
 class Overlay {
 public:
-    void Setup(lv_obj_t* face);
+    explicit Overlay(lv_obj_t* face);
+    Overlay(const Overlay&) = delete;
+    Overlay& operator=(const Overlay&) = delete;
     void Show(Scene scene, int seconds);
     void Dismiss();
     ~Overlay();

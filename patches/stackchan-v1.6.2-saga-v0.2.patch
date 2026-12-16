@@ -384,7 +384,7 @@ index aab08f04d2c47bb8e4ebcf9543fad43c43975591..0a266bbbba7aebc5e27f03867685b4a5
  uint8_t board_get_backlight_brightness();
 diff --git a/firmware/main/hal/board/show_overlay.cc b/firmware/main/hal/board/show_overlay.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..bb233f301e8b4dc6180d55ee199270e03adaf985
+index 0000000000000000000000000000000000000000..91f259f637d0ebd649ab6da269247581be3597e5
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.cc
 @@ -0,0 +1,126 @@
@@ -459,9 +459,8 @@ index 0000000000000000000000000000000000000000..bb233f301e8b4dc6180d55ee199270e0
 +
 +}  // namespace
 +
-+void Overlay::Setup(lv_obj_t* face)
++Overlay::Overlay(lv_obj_t* face) : face_(face)
 +{
-+    face_ = face;
 +    panel_ = lv_obj_create(lv_screen_active());
 +    lv_obj_remove_style_all(panel_);
 +    lv_obj_set_size(panel_, 320, 240);
@@ -509,17 +508,18 @@ index 0000000000000000000000000000000000000000..bb233f301e8b4dc6180d55ee199270e0
 +
 +Overlay::~Overlay()
 +{
-+    if (timer_) lv_timer_delete(timer_);
-+    if (panel_) lv_obj_delete(panel_);
++    Dismiss();
++    lv_timer_delete(timer_);
++    lv_obj_delete(panel_);
 +}
 +
 +}  // namespace stackchan::show
 diff --git a/firmware/main/hal/board/show_overlay.h b/firmware/main/hal/board/show_overlay.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0dc515578b4c39f4f534bc5b3c99098b58a39454
+index 0000000000000000000000000000000000000000..cbad60b0b889038494e844f5062bc9a83157b2bd
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,26 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +
@@ -531,7 +531,9 @@ index 0000000000000000000000000000000000000000..0dc515578b4c39f4f534bc5b3c99098b
 +// All operations run under the LVGL lock, including the tap and timer callbacks.
 +class Overlay {
 +public:
-+    void Setup(lv_obj_t* face);
++    explicit Overlay(lv_obj_t* face);
++    Overlay(const Overlay&) = delete;
++    Overlay& operator=(const Overlay&) = delete;
 +    void Show(Scene scene, int seconds);
 +    void Dismiss();
 +    ~Overlay();
@@ -816,7 +818,7 @@ index 8dba5d354158adf7a338f2c9234c6c697495aee9..db09ab30a4fe202307befcd330c67a77
      {
          return std::unique_lock<std::recursive_mutex>(capture_mutex_, std::try_to_lock);
 diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
-index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f165fd8d8f8 100644
+index b43b89394ba55cb527c3da0db63e277f58ae2aa1..4e67ec4cc39205d51216fe03c77e108da59acd7d 100644
 --- a/firmware/main/hal/board/stackchan_display.cc
 +++ b/firmware/main/hal/board/stackchan_display.cc
 @@ -4,6 +4,8 @@
@@ -836,8 +838,55 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
  #include <assets/lang_config.h>
  #include <hal/hal.h>
  
-@@ -251,7 +254,7 @@ void StackChanAvatarDisplay::SetupUI()
+@@ -191,7 +194,6 @@ StackChanAvatarDisplay::StackChanAvatarDisplay(esp_lcd_panel_io_handle_t panel_i
+         Unlock();
+     }
  
+-    // Robot will be created later in SetupXiaoZhiUI()
+ }
+ 
+ StackChanAvatarDisplay::~StackChanAvatarDisplay()
+@@ -203,6 +205,8 @@ StackChanAvatarDisplay::~StackChanAvatarDisplay()
+         esp_timer_delete(preview_timer_);
+     }
+ 
++    LvglLock();
++    drawing_.reset();  // Remove the timer and tap callback before releasing their face panel.
+     if (preview_image_ != nullptr) {
+         lv_obj_del(preview_image_);
+     }
+@@ -211,6 +215,7 @@ StackChanAvatarDisplay::~StackChanAvatarDisplay()
+     if (stackchan.hasAvatar()) {
+         stackchan.resetAvatar();
+     }
++    LvglUnlock();
+ }
+ 
+ bool StackChanAvatarDisplay::Lock(int timeout_ms)
+@@ -232,14 +237,14 @@ lv_disp_t* StackChanAvatarDisplay::GetLvglDisplay()
+ 
+ void StackChanAvatarDisplay::SetupUI()
+ {
+-    // Prevent duplicate calls - if already called, return early
++    DisplayLockGuard lock(this);
++    if (!lock) return;
++
+     if (setup_ui_called_) {
+         ESP_LOGW(TAG, "SetupUI() called multiple times, skipping duplicate call");
+         return;
+     }
+ 
+-    Display::SetupUI();  // Mark SetupUI as called
+-
+     auto& stackchan = GetStackChan();
+ 
+     if (stackchan.hasAvatar()) {
+@@ -247,11 +252,9 @@ void StackChanAvatarDisplay::SetupUI()
+         return;
+     }
+ 
+-    DisplayLockGuard lock(this);
+-
      ESP_LOGI(TAG, "Creating Stack-chan Avatar...");
  
 -    auto avatar = std::make_unique<DefaultAvatar>();
@@ -849,14 +898,23 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
          }
      });
  
-+    drawing_.Setup(avatar->getPanel()->get());
++    drawing_.emplace(avatar->getPanel()->get());
      stackchan.attachAvatar(std::move(avatar));
 -    stackchan.addModifier(std::make_unique<BreathModifier>());
 -    blink_modifier_id_ = stackchan.addModifier(std::make_unique<BlinkModifier>());
      stackchan.addModifier(std::make_unique<HeadPetModifier>());
      stackchan.addModifier(std::make_unique<ImuEventModifier>());
  
-@@ -285,9 +287,29 @@ void StackChanAvatarDisplay::SetupUI()
+@@ -277,17 +279,41 @@ void StackChanAvatarDisplay::SetupUI()
+     lv_obj_align(preview_image_, LV_ALIGN_CENTER, 0, 0);
+     lv_obj_add_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
+ 
+-    // GetHAL().startStackChanAutoUpdate(24);
+-
+     auto config        = hal_bridge::get_xiaozhi_config();
+     idle_motion_level_ = config.idleRandomMovementLevel;
+ 
++    Display::SetupUI();
      ESP_LOGI(TAG, "Avatar created and started");
  }
  
@@ -865,7 +923,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
 +    if (seconds == 0 && source.empty()) {
 +        DisplayLockGuard lock(this);
 +        if (!lock) return false;
-+        drawing_.Dismiss();
++        DismissDrawing();
 +        return true;
 +    }
 +    if (seconds < 1 || seconds > 30) return false;
@@ -873,11 +931,16 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
 +    if (!scene) return false;
 +
 +    DisplayLockGuard lock(this);
-+    if (!lock || !setup_ui_called_ || is_sleeping_) return false;
++    if (!lock || !drawing_ || is_sleeping_) return false;
 +    const auto state = Application::GetInstance().GetDeviceState();
 +    if (state != kDeviceStateSpeaking && state != kDeviceStateListening) return false;
-+    drawing_.Show(std::move(*scene), seconds);
++    drawing_->Show(std::move(*scene), seconds);
 +    return true;
++}
++
++void StackChanAvatarDisplay::DismissDrawing()
++{
++    if (drawing_) drawing_->Dismiss();
 +}
 +
  void StackChanAvatarDisplay::LvglLock()
@@ -887,7 +950,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
          ESP_LOGE("Display", "Failed to lock display");
      }
  }
-@@ -297,25 +319,34 @@ void StackChanAvatarDisplay::LvglUnlock()
+@@ -297,25 +323,34 @@ void StackChanAvatarDisplay::LvglUnlock()
      Unlock();
  }
  
@@ -928,7 +991,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
  }
  
  void StackChanAvatarDisplay::SetEmotion(const char* emotion)
-@@ -328,13 +359,21 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -328,13 +363,21 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
  
      DisplayLockGuard lock(this);
  
@@ -952,7 +1015,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
      } else if (strcmp(emotion, "happy") == 0) {
          avatar.setEmotion(Emotion::Happy);
      } else if (strcmp(emotion, "laughing") == 0) {
-@@ -345,24 +384,20 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -345,24 +388,20 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
          avatar.setEmotion(Emotion::Sad);
      } else if (strcmp(emotion, "crying") == 0) {
          avatar.setEmotion(Emotion::Sad);
@@ -960,7 +1023,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
 +    } else if (strcmp(emotion, "tired") == 0) {
 +        avatar.setEmotion(Emotion::Tired);
 +    } else if (sleepy) {  // XiaoZhi's power-save sleep, not a mood: the eyes shut
-+        drawing_.Dismiss();
++        DismissDrawing();
          avatar.setEmotion(Emotion::Sleepy);
          avatar.setSpeech("Zzz…");
 -        is_sleeping_ = true;
@@ -985,7 +1048,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
  
      } else if (strcmp(emotion, "doubtful") == 0) {
          avatar.setEmotion(Emotion::Doubt);
-@@ -370,12 +405,6 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -370,12 +409,6 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
          ESP_LOGW(TAG, "Unknown emotion: %s, using NEUTRAL", emotion);
          avatar.setEmotion(Emotion::Neutral);
      }
@@ -998,23 +1061,45 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
  }
  
  void StackChanAvatarDisplay::SetChatMessage(const char* role, const char* content)
-@@ -394,6 +423,7 @@ void StackChanAvatarDisplay::SetChatMessage(const char* role, const char* conten
-     DisplayLockGuard lock(this);
- 
-     if (strcmp(role, "system") == 0) {
-+        if (content && *content) drawing_.Dismiss();
-         stackchan.avatar().setSpeech(content);
-     } else if (strcmp(role, "assistant") == 0) {
-         stackchan.avatar().setSpeech(content);
-@@ -428,6 +458,7 @@ void StackChanAvatarDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image)
+@@ -389,15 +422,13 @@ void StackChanAvatarDisplay::SetChatMessage(const char* role, const char* conten
          return;
      }
  
-+    drawing_.Dismiss();
+-    // ESP_LOGE(TAG, "SetChatMessage: role=%s, content=%s", role ? role : "null", content ? content : "null");
+-
+     DisplayLockGuard lock(this);
++    if (!lock) return;
+ 
+-    if (strcmp(role, "system") == 0) {
+-        stackchan.avatar().setSpeech(content);
+-    } else if (strcmp(role, "assistant") == 0) {
+-        stackchan.avatar().setSpeech(content);
+-    }
++    const bool system = strcmp(role, "system") == 0;
++    if (!system && strcmp(role, "assistant") != 0) return;
++    if (system && content && *content) DismissDrawing();
++    stackchan.avatar().setSpeech(content);
+ }
+ 
+ void StackChanAvatarDisplay::ClearChatMessages()
+@@ -417,7 +448,7 @@ void StackChanAvatarDisplay::ClearChatMessages()
+ void StackChanAvatarDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image)
+ {
+     DisplayLockGuard lock(this);
+-    if (preview_image_ == nullptr) {
++    if (!lock || preview_image_ == nullptr) {
+         return;
+     }
+ 
+@@ -428,6 +459,7 @@ void StackChanAvatarDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image)
+         return;
+     }
+ 
++    DismissDrawing();
      preview_image_cached_ = std::move(image);
      auto img_dsc          = preview_image_cached_->image_dsc();
      // Set image source and show preview image
-@@ -467,7 +498,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
+@@ -467,7 +499,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
  
  #include <hal/board/hal_bridge.h>
  static bool _is_xiaozhi_ready = false;
@@ -1023,7 +1108,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
  bool hal_bridge::is_xiaozhi_ready()
  {
      return _is_xiaozhi_ready;
-@@ -492,80 +523,53 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
+@@ -492,80 +524,53 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
  
      DisplayLockGuard lock(this);
  
@@ -1055,7 +1140,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
 +    }
 +    const bool is_idle = strcmp(status, Lang::Strings::STANDBY) == 0;
 +    if (is_idle || Application::GetInstance().GetDeviceState() == kDeviceStateNotifying) {
-+        drawing_.Dismiss();
++        DismissDrawing();
 +    }
 +    if (speaking && avatar.getEmotion() == Emotion::Sleepy) {
 +        // Notifications can go directly from standby to speaking without a listening state.
@@ -1138,10 +1223,10 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..7e63284a7656d3701cbe704e6c475f16
  
  void StackChanAvatarDisplay::ShowNotification(const char* notification, int duration_ms)
 diff --git a/firmware/main/hal/board/stackchan_display.h b/firmware/main/hal/board/stackchan_display.h
-index f16f1f3eae12efa5423fc83a784502fa876021e4..f095bb3a93435eb25d2789da6e790c52653ac509 100644
+index f16f1f3eae12efa5423fc83a784502fa876021e4..caeabb424aaf5bfdb6dff2f0f71f4cfe0329e781 100644
 --- a/firmware/main/hal/board/stackchan_display.h
 +++ b/firmware/main/hal/board/stackchan_display.h
-@@ -4,6 +4,7 @@
+@@ -4,11 +4,13 @@
   * SPDX-License-Identifier: MIT
   */
  #pragma once
@@ -1149,7 +1234,13 @@ index f16f1f3eae12efa5423fc83a784502fa876021e4..f095bb3a93435eb25d2789da6e790c52
  #include <display/lvgl_display/lvgl_display.h>
  #include <esp_lcd_panel_io.h>
  #include <esp_lcd_panel_ops.h>
-@@ -17,7 +18,6 @@ private:
+ #include <esp_timer.h>
+ #include <memory>
++#include <optional>
+ 
+ class StackChanAvatarDisplay : public LvglDisplay {
+ private:
+@@ -17,7 +19,6 @@ private:
      int speaking_modifier_id_           = -1;
      int idle_motion_modifier_id_        = -1;
      int idle_expression_modifier_id_    = -1;
@@ -1157,18 +1248,19 @@ index f16f1f3eae12efa5423fc83a784502fa876021e4..f095bb3a93435eb25d2789da6e790c52
      bool is_sleeping_                   = false;
      uint8_t idle_motion_level_          = 2;
  
-@@ -25,7 +25,9 @@ private:
+@@ -25,7 +26,10 @@ private:
      esp_timer_handle_t preview_timer_                = nullptr;
      std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
  
 -    void CreateIdleMotionModifier();
-+    stackchan::show::Overlay drawing_;
++    std::optional<stackchan::show::Overlay> drawing_;
 +
++    void DismissDrawing();
 +    void SetIdleModifiers(bool idle);
  
  protected:
      virtual bool Lock(int timeout_ms = 0) override;
-@@ -49,6 +51,7 @@ public:
+@@ -49,6 +53,7 @@ public:
      virtual void SetStatus(const char* status) override;
      virtual void ShowNotification(const char* notification, int duration_ms = 3000) override;
  
@@ -3539,7 +3631,7 @@ index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47
  }  // namespace stackchan::motion
 diff --git a/firmware/main/stackchan/show/scene.cpp b/firmware/main/stackchan/show/scene.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..298974c38bde868a0a44c5908e51ef3b2e8e0b6b
+index 0000000000000000000000000000000000000000..1dadf6fb5b5809f86251556cc27687d9d492dacd
 --- /dev/null
 +++ b/firmware/main/stackchan/show/scene.cpp
 @@ -0,0 +1,73 @@
@@ -3605,12 +3697,12 @@ index 0000000000000000000000000000000000000000..298974c38bde868a0a44c5908e51ef3b
 +std::optional<Scene> Parse(std::string_view source)
 +{
 +    if (source.empty() || source.size() > kMaxBytes) return std::nullopt;
++    const size_t count = std::count(source.begin(), source.end(), '\n') + (source.back() != '\n');
++    if (count > kMaxCommands) return std::nullopt;
 +    Scene scene;
-+    scene.reserve(kMaxCommands);
++    scene.reserve(count);
 +    while (!source.empty()) {
-+        if (scene.size() == kMaxCommands || !ParseCommand(Take(source, '\n'), scene.emplace_back())) {
-+            return std::nullopt;
-+        }
++        if (!ParseCommand(Take(source, '\n'), scene.emplace_back())) return std::nullopt;
 +    }
 +    return scene;
 +}
@@ -6925,10 +7017,10 @@ index 0000000000000000000000000000000000000000..bac07d693a53b1bd37f3a47b594efea6
 +#endif
 diff --git a/firmware/tests/show_overlay_test.cpp b/firmware/tests/show_overlay_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..de4f1d5d23dea235b5de437a51949c5d0cb0444b
+index 0000000000000000000000000000000000000000..627709f93627cd5f83e967596e9608b0d28dbb78
 --- /dev/null
 +++ b/firmware/tests/show_overlay_test.cpp
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,62 @@
 +// SPDX-License-Identifier: MIT
 +#include <hal/board/show_overlay.h>
 +#include <cassert>
@@ -6953,8 +7045,7 @@ index 0000000000000000000000000000000000000000..de4f1d5d23dea235b5de437a51949c5d
 +    });
 +    auto* face = lv_obj_create(lv_screen_active());
 +    {
-+        Overlay overlay;
-+        overlay.Setup(face);
++        Overlay overlay(face);
 +        auto* panel = lv_obj_get_child(lv_screen_active(), -1);
 +        overlay.Show(*Parse("rect FF0000 0 0 320 240\ncircle 00FF00 160 120 20\nring 0000FF 160 120 50 4\n"
 +                            "line FFFFFF 0 20 319 20 2\nlabel FFFFFF 5 30 20 Hello"), 1);
@@ -6982,16 +7073,22 @@ index 0000000000000000000000000000000000000000..de4f1d5d23dea235b5de437a51949c5d
 +        lv_obj_send_event(panel, LV_EVENT_CLICKED, nullptr);
 +        assert(lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN));
 +        assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
++
++        overlay.Show(*Parse("circle FFC24A 160 120 5"), 1);
 +    }
++    assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
++    assert(lv_obj_get_child_count(lv_screen_active()) == 1);
++    lv_tick_inc(1100);
++    lv_timer_handler();  // teardown must also remove the pending expiry callback
 +    lv_display_delete(display);
 +    lv_deinit();
 +}
 diff --git a/firmware/tests/show_scene_test.cpp b/firmware/tests/show_scene_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d307b7375e4a730ae56d725a4324e940e34ca4af
+index 0000000000000000000000000000000000000000..188cae2cde13410d74e7adabfc06ad7c880e6692
 --- /dev/null
 +++ b/firmware/tests/show_scene_test.cpp
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +// SPDX-License-Identifier: MIT
 +#include <stackchan/show/scene.h>
 +#include <cassert>
@@ -7020,6 +7117,7 @@ index 0000000000000000000000000000000000000000..d307b7375e4a730ae56d725a4324e940
 +    std::string many;
 +    for (size_t i = 0; i < kMaxCommands; ++i) many += "circle 123456 1 2 3\n";
 +    assert(Parse(many));
++    assert(!Parse(many + "circle 123456 1 2 3\n"));
 +    assert(!Parse(many + "circle 123456 1 2 3"));
 +}
 diff --git a/firmware/tests/speech_window_test.cpp b/firmware/tests/speech_window_test.cpp

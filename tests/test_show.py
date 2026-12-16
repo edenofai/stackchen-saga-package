@@ -1,7 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from pydantic import ValidationError
 
@@ -67,5 +67,36 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
         self.device.call_tool.side_effect = asyncio.CancelledError()
         with self.assertRaises(asyncio.CancelledError):
             await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
+        await dismiss_show(self.toolbox)
+        self.device.rpc.assert_awaited_once()
+
+    async def test_replacement_resets_expiry_and_rejection_preserves_it(self):
+        with patch("stackchan.tools.show.monotonic", return_value=100) as clock:
+            draw = self.tools["show"].ainvoke
+            await draw({"code": "lv.circle(2,2,2)", "duration": 30})
+            await draw({"code": "lv.circle(4,4,4)", "duration": 2})
+            self.device.call_tool.return_value = False
+            self.assertIn("error", await draw({"code": "lv.circle(6,6,6)"}))
+            clock.return_value += 3
+            await dismiss_show(self.toolbox)
+            self.device.rpc.assert_not_awaited()
+
+    async def test_lost_ack_does_not_shorten_previous_drawing(self):
+        with patch("stackchan.tools.show.monotonic", return_value=100) as clock:
+            await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
+            self.device.call_tool.side_effect = TimeoutError()
+            result = await self.tools["show"].ainvoke({"code": "lv.circle(4,4,4)", "duration": 1})
+            self.assertIn("error", result)
+            clock.return_value += 2
+            await dismiss_show(self.toolbox)
+            self.device.rpc.assert_awaited_once()
+
+    async def test_sleep_while_waiting_for_ack_does_not_rearm_cleanup(self):
+        async def acknowledge(*args, **kwargs):
+            await self.tools["sleep"].ainvoke({})
+            return True
+
+        self.device.call_tool.side_effect = acknowledge
+        await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
         await dismiss_show(self.toolbox)
         self.device.rpc.assert_awaited_once()

@@ -10,6 +10,7 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_timer.h>
 #include <memory>
+#include <optional>
 
 class StackChanAvatarDisplay : public LvglDisplay {
 private:
@@ -25,8 +26,9 @@ private:
     esp_timer_handle_t preview_timer_                = nullptr;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
 
-    stackchan::show::Overlay drawing_;
+    std::optional<stackchan::show::Overlay> drawing_;
 
+    void DismissDrawing();
     void SetIdleModifiers(bool idle);
 
 protected:

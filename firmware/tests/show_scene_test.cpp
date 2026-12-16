@@ -26,5 +26,6 @@ int main()
     std::string many;
     for (size_t i = 0; i < kMaxCommands; ++i) many += "circle 123456 1 2 3\n";
     assert(Parse(many));
+    assert(!Parse(many + "circle 123456 1 2 3\n"));
     assert(!Parse(many + "circle 123456 1 2 3"));
 }

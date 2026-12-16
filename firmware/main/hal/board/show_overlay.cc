@@ -69,9 +69,8 @@ void Draw(lv_layer_t* layer, const Command& cmd)
 
 }  // namespace
 
-void Overlay::Setup(lv_obj_t* face)
+Overlay::Overlay(lv_obj_t* face) : face_(face)
 {
-    face_ = face;
     panel_ = lv_obj_create(lv_screen_active());
     lv_obj_remove_style_all(panel_);
     lv_obj_set_size(panel_, 320, 240);
@@ -119,8 +118,9 @@ void Overlay::Dismiss()
 
 Overlay::~Overlay()
 {
-    if (timer_) lv_timer_delete(timer_);
-    if (panel_) lv_obj_delete(panel_);
+    Dismiss();
+    lv_timer_delete(timer_);
+    lv_obj_delete(panel_);
 }
 
 }  // namespace stackchan::show

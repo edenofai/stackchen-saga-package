@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
+from math import inf
 from pathlib import Path
 import sys
+from time import monotonic
 
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field, StrictInt
@@ -17,8 +19,11 @@ SHOW = "self.screen.show"
 class ShowArgs(ToolArgs):
     code: str = Field(
         min_length=1, max_length=8192,
-        description="Lua for a 320×240 screen. Use lv.rect(x,y,w,h), lv.circle(x,y,r), lv.ring(x,y,r), "
-                    "lv.line(x,y,x2,y2) or lv.label(text,x,y).",
+        description="Lua for a black 320×240 screen (0,0 at top left). Up to 64 shapes: "
+                    "lv.rect(x,y,w,h,color), lv.circle(cx,cy,r,color), lv.ring(cx,cy,r,color,width), "
+                    "lv.line(x,y,x2,y2,color,width), lv.label(text,x,y,size,color). "
+                    "Optional: color '#RRGGBB' (default '#FFC24A'), width 1–16 (2), label size 16, 20 or 24 (20). "
+                    "Use short single-line labels (≤96 UTF-8 bytes) and radii 1–160.",
     )
     duration: StrictInt = Field(default=10, ge=1, le=30, description="Seconds to display the drawing.")
 
@@ -50,26 +55,37 @@ async def compile_scene(code: str) -> str:
 
 async def dismiss_show(ctx: ToolContext) -> None:
     """The event reader handles aborts itself, so it cannot wait for an RPC reply."""
-    if ctx.showing:
-        ctx.showing = False
-        try:
-            await ctx.device.rpc("tools/call", {"name": SHOW, "arguments": {"scene": "", "duration": 0}},
-                                 wait_for_reply=False)
-        except (OSError, RuntimeError) as exc:
-            logging.debug("Could not dismiss drawing: %r", exc)
+    if ctx.show_until <= monotonic():
+        return
+    ctx.show_until = 0.0
+    try:
+        await ctx.device.rpc("tools/call", {"name": SHOW, "arguments": {"scene": "", "duration": 0}},
+                             wait_for_reply=False)
+    except (OSError, RuntimeError) as exc:
+        logging.debug("Could not dismiss drawing: %r", exc)
 
 
 def make_show(ctx: ToolContext) -> BaseTool:
     @tool("show", args_schema=ShowArgs)
     @handle_device_errors
     async def show(code: str, duration: int = 10) -> dict:
-        """Use this to show graphics to the user."""
+        """Use this to show LVGL graphics to the user."""
         async with ctx.show_lock:
             scene = await compile_scene(code)
             if ctx.device.sleep:
                 return {"error": "The screen is going to sleep"}
-            ctx.showing = True
-            if await ctx.device.call_tool(SHOW, scene=scene, duration=duration) is not True:
+            previous = ctx.show_until
+            ctx.show_until = inf  # an abort must also dismiss an unacknowledged drawing
+            accepted = None
+            try:
+                accepted = await ctx.device.call_tool(SHOW, scene=scene, duration=duration) is True
+            finally:
+                if ctx.show_until == inf:  # sleep may already have cleared it
+                    if accepted is None:  # lost acknowledgement: either scene may still be visible
+                        ctx.show_until = max(previous, monotonic() + duration)
+                    else:
+                        ctx.show_until = monotonic() + duration if accepted else previous
+            if not accepted:
                 return {"error": "The screen rejected the drawing"}
             return {"success": True, "message": "The drawing is on screen."}
 

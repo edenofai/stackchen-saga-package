@@ -22,8 +22,7 @@ int main()
     });
     auto* face = lv_obj_create(lv_screen_active());
     {
-        Overlay overlay;
-        overlay.Setup(face);
+        Overlay overlay(face);
         auto* panel = lv_obj_get_child(lv_screen_active(), -1);
         overlay.Show(*Parse("rect FF0000 0 0 320 240\ncircle 00FF00 160 120 20\nring 0000FF 160 120 50 4\n"
                             "line FFFFFF 0 20 319 20 2\nlabel FFFFFF 5 30 20 Hello"), 1);
@@ -51,7 +50,13 @@ int main()
         lv_obj_send_event(panel, LV_EVENT_CLICKED, nullptr);
         assert(lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN));
         assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
+
+        overlay.Show(*Parse("circle FFC24A 160 120 5"), 1);
     }
+    assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
+    assert(lv_obj_get_child_count(lv_screen_active()) == 1);
+    lv_tick_inc(1100);
+    lv_timer_handler();  // teardown must also remove the pending expiry callback
     lv_display_delete(display);
     lv_deinit();
 }

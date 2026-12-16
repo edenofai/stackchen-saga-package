@@ -30,7 +30,7 @@ class ToolContext:
         self.search = search
         self.head = HeadController(device)
         self.show_lock = asyncio.Lock()
-        self.showing = False  # may still be on screen until the device timer expires
+        self.show_until = 0.0  # monotonic deadline for a possibly visible drawing
         self.photo_taken = False
         self.latest_photo: str | None = None  # JPEG data URL kept out of serialized chat history
         self.looked_up = False  # a lookup has returned, and its doubtful face waits for the answer to start

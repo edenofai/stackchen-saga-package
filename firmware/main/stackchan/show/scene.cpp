@@ -60,12 +60,12 @@ bool ParseCommand(std::string_view line, Command& cmd)
 std::optional<Scene> Parse(std::string_view source)
 {
     if (source.empty() || source.size() > kMaxBytes) return std::nullopt;
+    const size_t count = std::count(source.begin(), source.end(), '\n') + (source.back() != '\n');
+    if (count > kMaxCommands) return std::nullopt;
     Scene scene;
-    scene.reserve(kMaxCommands);
+    scene.reserve(count);
     while (!source.empty()) {
-        if (scene.size() == kMaxCommands || !ParseCommand(Take(source, '\n'), scene.emplace_back())) {
-            return std::nullopt;
-        }
+        if (!ParseCommand(Take(source, '\n'), scene.emplace_back())) return std::nullopt;
     }
     return scene;
 }
