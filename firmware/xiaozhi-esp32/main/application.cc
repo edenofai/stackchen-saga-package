@@ -329,8 +329,8 @@ void Application::HandleNetworkDisconnectedEvent() {
     if (state == kDeviceStateNotifying) {
         StopNotification();
     }
-    if (state == kDeviceStateConnecting || state == kDeviceStateListening ||
-        state == kDeviceStateSpeaking) {
+    if (protocol_ && (state == kDeviceStateConnecting || state == kDeviceStateListening ||
+                      state == kDeviceStateSpeaking)) {
         ESP_LOGI(TAG, "Closing audio channel due to network disconnection");
         protocol_->CloseAudioChannel();
     }
@@ -592,11 +592,17 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnAudioChannelClosed([this, &board]() {
-        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
-        Schedule([this]() {
+        Schedule([this, &board]() {
+            // A close from the previous socket can arrive while the next wake is connecting.
+            if ((GetDeviceState() == kDeviceStateConnecting && pairing_.required) ||
+                (protocol_ && protocol_->IsAudioChannelOpened())) {
+                return;
+            }
+            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
             if (battery_request_id_) EndBatteryReminder(false);
-            auto display = Board::GetInstance().GetDisplay();
-            display->SetChatMessage("system", "");
+            if (last_error_message_.empty()) {
+                board.GetDisplay()->SetChatMessage("system", "");
+            }
             SetDeviceState(kDeviceStateIdle);
         });
     });
@@ -811,7 +817,6 @@ void Application::HandleToggleChatEvent() {
         ListeningMode mode = GetDefaultListeningMode();
         if (!protocol_->IsAudioChannelOpened()) {
             SetDeviceState(kDeviceStateConnecting);
-            // Schedule to let the state change be processed first (UI update)
             PrepareBridge([this, mode]() { SetListeningMode(mode); });
             return;
         }
@@ -827,8 +832,11 @@ void Application::PrepareBridge(std::function<void()> resume, int retry) {
     retry_bridge_ = {};
     const auto id = ++bridge_lookup_id_;
     if (pairing_.key.empty()) {
-        Schedule([this, resume = std::move(resume)]() {
-            if (protocol_ && OpenAudioChannelForWake()) resume();
+        // Let the Connecting state reach the display before opening a manual channel.
+        Schedule([this, id, resume = std::move(resume)]() mutable {
+            if (id == bridge_lookup_id_) {
+                FinishBridgeLookup({}, std::move(resume), 0);
+            }
         });
         return;
     }
@@ -855,17 +863,18 @@ void Application::PrepareBridge(std::function<void()> resume, int retry) {
         job->app->Schedule(
             [app = job->app, id = job->id, retry = job->retry, route = std::move(route),
              resume = std::move(job->resume)]() mutable {
-                if (id == app->bridge_lookup_id_)
+                if (id == app->bridge_lookup_id_) {
                     app->FinishBridgeLookup(std::move(route), std::move(resume), retry);
+                }
             });
         delete job;
         vTaskDelete(nullptr);
     };
     if (xTaskCreate(run, "bridge_lookup", 8192, lookup, 2, nullptr) != pdPASS) {
+        auto pending = std::move(lookup->resume);
         delete lookup;
-        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
-        SetDeviceState(kDeviceStateIdle);
         ESP_LOGE(TAG, "Could not start bridge lookup");
+        FinishBridgeLookup({}, std::move(pending), retry);
     }
 }
 
@@ -883,7 +892,6 @@ void Application::FinishBridgeLookup(stackchan::bridge::Route route, std::functi
             return;
         }
         if (!pairing_.required) return;  // The manual transport handles its own retries.
-        protocol_->CloseAudioChannel();
     }
 
     // Discovery and the WebSocket handshake share one budget. The clock tick starts
@@ -894,7 +902,9 @@ void Application::FinishBridgeLookup(stackchan::bridge::Route route, std::functi
         char notice[96];
         snprintf(notice, sizeof(notice), Lang::Strings::BRIDGE_RETRY, retry + 1, retries, delay);
         ESP_LOGW(TAG, "%s", notice);
-        if (auto display = Board::GetInstance().GetDisplay()) display->SetChatMessage("system", notice);
+        if (auto display = Board::GetInstance().GetDisplay()) {
+            display->SetChatMessage("system", notice);
+        }
         bridge_retry_at_us_ = esp_timer_get_time() + delay * 1000000LL;
         retry_bridge_ = [this, resume = std::move(resume), retry]() mutable {
             PrepareBridge(std::move(resume), retry + 1);
@@ -969,7 +979,6 @@ void Application::HandleStartListeningEvent() {
     if (state == kDeviceStateIdle) {
         if (!protocol_->IsAudioChannelOpened()) {
             SetDeviceState(kDeviceStateConnecting);
-            // Schedule to let the state change be processed first (UI update)
             PrepareBridge([this]() { SetListeningMode(kListeningModeManualStop); });
             return;
         }
@@ -1035,20 +1044,18 @@ void Application::HandleWakeWordDetectedEvent() {
 }
 
 void Application::BeginWakeWordInvoke(const std::string& wake_word) {
-    // Must run in the main task with the device in idle state
-    audio_service_.EncodeWakeWord();
-
     // Use the same state transition for an existing channel and a fresh connection.
-    if (!SetDeviceState(kDeviceStateConnecting)) {
+    if (!protocol_ || !SetDeviceState(kDeviceStateConnecting)) {
         // Wake word detection was stopped by the detection itself; restore it
         // so the device does not become unresponsive to wake words.
         audio_service_.EnableWakeWordDetection(true);
         return;
     }
 
+#if CONFIG_SEND_WAKE_WORD_DATA
+    audio_service_.EncodeWakeWord();
+#endif
     if (!protocol_->IsAudioChannelOpened()) {
-        // Schedule to let the state change be processed first (UI update),
-        // then continue with OpenAudioChannel which may block for ~1 second
         PrepareBridge([this, wake_word]() { ContinueWakeWordInvoke(wake_word); });
         return;
     }
@@ -1059,19 +1066,13 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
 void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
 #if CONFIG_SEND_WAKE_WORD_DATA
-    // Encode and send the wake word data to the server
     while (auto packet = audio_service_.PopWakeWordPacket()) {
         protocol_->SendAudio(std::move(packet));
     }
-    // Set the chat state to wake word detected
-    protocol_->SendWakeWordDetected(wake_word);
-    SetListeningMode(GetDefaultListeningMode());
-#else
-    // Saga: the bridge answers the wake word with a spoken greeting, so it gets the words but not the audio.
-    // The greeting takes the place of the popup sound, which its "tts start" would cut short.
-    protocol_->SendWakeWordDetected(wake_word);
-    SetListeningMode(GetDefaultListeningMode());
 #endif
+    // Saga's spoken greeting takes the place of the popup sound.
+    protocol_->SendWakeWordDetected(wake_word);
+    SetListeningMode(GetDefaultListeningMode());
 }
 
 void Application::HandleStateChangedEvent() {
@@ -1556,5 +1557,10 @@ void Application::ResetProtocol() {
         }
         // Reset protocol
         protocol_.reset();
+        if (GetDeviceState() == kDeviceStateConnecting) {
+            retry_bridge_ = {};
+            Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+            SetDeviceState(kDeviceStateIdle);
+        }
     });
 }

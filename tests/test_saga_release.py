@@ -33,9 +33,11 @@ class SagaReleaseTest(unittest.TestCase):
         invoke = app.split("void Application::ContinueWakeWordInvoke(", 1)[1].split("\n}", 1)[0]
         self.assertIn("PrepareBridge([this, wake_word]() { ContinueWakeWordInvoke(wake_word); });", app)
         self.assertNotIn('display->SetChatMessage("system", wake_word.c_str());', invoke)
-        compiled = invoke.split("#else", 1)[1].split("#endif", 1)[0]  # Saga builds without SEND_WAKE_WORD_DATA
+        compiled = invoke.split("#endif", 1)[1]  # Saga builds without SEND_WAKE_WORD_DATA
         self.assertIn("protocol_->SendWakeWordDetected(wake_word);", compiled)
         self.assertNotIn("play_popup_on_listening_", compiled)
+        begin = app.split("void Application::BeginWakeWordInvoke(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("#if CONFIG_SEND_WAKE_WORD_DATA\n    audio_service_.EncodeWakeWord();\n#endif", begin)
 
     def test_waiting_face_and_wake_feedback(self):
         display = (BOARD / "hal/board/stackchan_display.cc").read_text()
@@ -65,9 +67,10 @@ class SagaReleaseTest(unittest.TestCase):
         self.assertIn("websocket_->Connect(", retry)
         # Only the failure after the last retry raises the error; earlier ones show the notice and wait.
         self.assertEqual(opening.count("SetError(Lang::Strings::SERVER_NOT_CONNECTED"), 1)
-        last = retry.index("if (retry == kRetries) {")
-        self.assertLess(retry.index("if (discovered) return false;"), last)
-        self.assertLess(last, retry.index("SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);"))
+        last = retry.index("if (discovered || retry == kRetries) {")
+        self.assertLess(last, retry.index("if (!discovered) {"))
+        self.assertLess(retry.index("if (!discovered) {"),
+                        retry.index("SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);"))
         self.assertLess(retry.index("return false;"), retry.index("Lang::Strings::BRIDGE_RETRY"))
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(delay_sec * 1000));", retry)
         strings = json.loads((XIAOZHI / "assets/locales/en-US/language.json").read_text())["strings"]
@@ -77,11 +80,11 @@ class SagaReleaseTest(unittest.TestCase):
         app = (XIAOZHI / "application.cc").read_text()
         lookup = app.split("void Application::PrepareBridge(", 1)[1].split("\n}", 1)[0]
         self.assertIn("stackchan::bridge::Resolve(job->key, job->cached)", lookup)
+        self.assertIn("FinishBridgeLookup({}, std::move(pending), retry);", lookup)
         finish = app.split("void Application::FinishBridgeLookup(", 1)[1].split("\n}", 1)[0]
         attempt, backoff = finish.split("if (retry < retries)", 1)
         self.assertIn("if (!route.address.empty() || !pairing_.required)", attempt)
         self.assertIn("if (OpenAudioChannelForWake())", attempt)
-        self.assertIn("protocol_->CloseAudioChannel();", attempt)
         self.assertNotIn("MAIN_EVENT_ERROR", attempt)
         self.assertIn("kBridgeRetryDelaysSec[retry]", backoff)
         self.assertIn("Lang::Strings::BRIDGE_RETRY", backoff)

@@ -17,9 +17,16 @@
 
 using stackchan::lipsync::Visemes;
 
+namespace {
+constexpr EventBits_t kServerHelloEvent = BIT0;
+constexpr EventBits_t kDisconnectedEvent = BIT1;
+constexpr EventBits_t kHandshakeEvents = kServerHelloEvent | kDisconnectedEvent;
+}  // namespace
+
 WebsocketProtocol::WebsocketProtocol() { event_group_handle_ = xEventGroupCreate(); }
 
 WebsocketProtocol::~WebsocketProtocol() {
+    channel_state_ = ChannelState::kClosed;
     websocket_.reset();
     vEventGroupDelete(event_group_handle_);
 }
@@ -76,16 +83,24 @@ bool WebsocketProtocol::SendText(const std::string& text) {
 }
 
 bool WebsocketProtocol::IsAudioChannelOpened() const {
-    return websocket_ != nullptr && websocket_->IsConnected() && !error_occurred_ && !IsTimeout();
+    return channel_state_ == ChannelState::kOpen && websocket_ && websocket_->IsConnected() &&
+           !error_occurred_ && !IsTimeout();
 }
 
 void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
     (void)send_goodbye;  // Websocket doesn't need to send goodbye message
-    Visemes().SetEnabled(false);
+    const auto previous = channel_state_.exchange(ChannelState::kClosed);
     websocket_.reset();
+    Visemes().SetEnabled(false);
+    if (previous == ChannelState::kOpen && on_audio_channel_closed_) {
+        on_audio_channel_closed_();
+    }
 }
 
 bool WebsocketProtocol::OpenAudioChannel() {
+    // Retire the old socket before registering callbacks for the new attempt.
+    channel_state_ = ChannelState::kClosed;
+    websocket_.reset();
     const auto& bridge = Application::GetInstance().BridgeRoute();
     const bool discovered = !bridge.address.empty();
     Settings settings("websocket", false);
@@ -105,11 +120,6 @@ bool WebsocketProtocol::OpenAudioChannel() {
         ESP_LOGE(TAG, "Failed to create websocket");
         return false;
     }
-    opening_paired_channel_ = discovered;
-    constexpr auto hello_events =
-        WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT | WEBSOCKET_PROTOCOL_DISCONNECTED_EVENT;
-    xEventGroupClearBits(event_group_handle_, hello_events);
-
     if (!token.empty()) {
         // If token not has a space, add "Bearer " prefix
         if (token.find(" ") == std::string::npos) {
@@ -122,6 +132,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
     websocket_->SetHeader("Client-Id", Board::GetInstance().GetUuid().c_str());
 
     websocket_->OnData([this](const char* data, size_t len, bool binary) {
+        last_incoming_time_ = std::chrono::steady_clock::now();
         if (binary) {
             if (on_incoming_audio_ != nullptr) {
                 // With Saga lip-sync the frame's mouth poses lead the Opus data. A packet whose length
@@ -174,70 +185,76 @@ bool WebsocketProtocol::OpenAudioChannel() {
             }
             cJSON_Delete(root);
         }
-        last_incoming_time_ = std::chrono::steady_clock::now();
     });
 
     websocket_->OnDisconnected([this]() {
         ESP_LOGI(TAG, "Websocket disconnected");
         Visemes().SetEnabled(false);
-        // A failed handshake is not the end of a conversation. Let the wake retry it.
-        if (opening_paired_channel_) {
-            xEventGroupSetBits(event_group_handle_, WEBSOCKET_PROTOCOL_DISCONNECTED_EVENT);
-            return;
-        }
-        if (on_audio_channel_closed_ != nullptr) {
+        const auto previous = channel_state_.exchange(ChannelState::kClosed);
+        if (previous == ChannelState::kOpening) {
+            xEventGroupSetBits(event_group_handle_, kDisconnectedEvent);
+        } else if (previous == ChannelState::kOpen && on_audio_channel_closed_) {
             on_audio_channel_closed_();
         }
     });
 
     ESP_LOGI(TAG, "Connecting to websocket server: %s with version: %d", url.c_str(), version_);
-    // The bridge can be out of reach for a while: its host waking, Wi-Fi leaving power save, a
-    // restart. This blocks the main loop, so taps wait until it returns: up to about 85 s when
-    // the bridge stays unreachable (four 10 s connect timeouts plus the waits).
+    // Manual connections reuse their configured credentials. A paired attempt uses one ticket.
     const int kRetries = std::size(kBridgeRetryDelaysSec);
     auto display = Board::GetInstance().GetDisplay();
     int retry = 0;
     for (;; ++retry) {
+        xEventGroupClearBits(event_group_handle_, kHandshakeEvents);
+        channel_state_ = ChannelState::kOpening;
         auto connected = websocket_->Connect(url.c_str());
         if (connected) {
             break;
         }
         ESP_LOGE(TAG, "Failed to connect to websocket server (retries used: %d/%d): %s", retry,
                  kRetries, connected.error().ToString().c_str());
-        // Only manual connections can retry here. Paired attempts need a new ticket.
-        if (discovered) return false;
-        if (retry == kRetries) {
-            SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
+        if (discovered || retry == kRetries) {
+            CloseAudioChannel();
+            if (!discovered) {
+                SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
+            }
             return false;
         }
         const int delay_sec = kBridgeRetryDelaysSec[retry];
         char notice[96];
         snprintf(notice, sizeof(notice), Lang::Strings::BRIDGE_RETRY, retry + 1, kRetries,
                  delay_sec);
-        display->SetChatMessage("system", notice);
+        if (display) {
+            display->SetChatMessage("system", notice);
+        }
         vTaskDelay(pdMS_TO_TICKS(delay_sec * 1000));
     }
-    if (retry > 0) {
-        display->SetChatMessage("system", "");  // the listening state does not clear the notice
+    if (retry > 0 && display) {
+        display->SetChatMessage("system", "");
     }
 
-    // Send hello message to describe the client
-    auto message = GetHelloMessage();
-    // SendText reports a terminal error. During pairing the application still owns retries.
-    if (discovered ? !websocket_->Send(message) : !SendText(message)) {
+    const auto message = GetHelloMessage();
+    const bool sent = discovered ? websocket_->IsConnected() && websocket_->Send(message)
+                                 : SendText(message);
+    if (!sent) {
+        CloseAudioChannel();
         return false;
     }
 
     // Wait for server hello
-    EventBits_t bits =
-        xEventGroupWaitBits(event_group_handle_, hello_events, pdTRUE, pdFALSE, pdMS_TO_TICKS(10000));
-    if (!(bits & WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT)) {
-        ESP_LOGE(TAG, "Failed to receive server hello");
-        if (!discovered) SetError(Lang::Strings::SERVER_TIMEOUT);
+    const auto bits =
+        xEventGroupWaitBits(event_group_handle_, kHandshakeEvents, pdTRUE, pdFALSE,
+                            pdMS_TO_TICKS(10000));
+    auto opening = ChannelState::kOpening;
+    // Commit the hello and classify disconnects with the same atomic state.
+    if (!(bits & kServerHelloEvent) || !websocket_->IsConnected() ||
+        !channel_state_.compare_exchange_strong(opening, ChannelState::kOpen)) {
+        ESP_LOGE(TAG, "WebSocket closed or timed out while waiting for server hello");
+        CloseAudioChannel();
+        if (!discovered) {
+            SetError(Lang::Strings::SERVER_TIMEOUT);
+        }
         return false;
     }
-    opening_paired_channel_ = false;
-    if (discovered && !websocket_->IsConnected()) return false;
 
     if (on_audio_channel_opened_ != nullptr) {
         on_audio_channel_opened_();
@@ -309,5 +326,5 @@ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
         }
     }
 
-    xEventGroupSetBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);
+    xEventGroupSetBits(event_group_handle_, kServerHelloEvent);
 }
