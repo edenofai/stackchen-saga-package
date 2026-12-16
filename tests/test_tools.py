@@ -32,19 +32,13 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         )
         self.search = AsyncMock(return_value={"answer": "Sunny.", "sources": []})
 
-    async def test_expression_choices_follow_the_toggles_independently(self):
-        for enabled, blocked in ((Tools(gestures=False), "gesture"), (Tools(show_emotion=False), "emotion")):
-            with self.subTest(blocked=blocked):
-                toolbox = Toolbox(self.device, self.search, enabled=enabled)
-                self.assertEqual([tool_schema(tool) for tool in toolbox.langchain_tools()],
-                                 tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=enabled))
-                args = {"emotion": "happy", "gesture": "nod"}
-                bound = next(tool for tool in toolbox.langchain_tools() if tool.name == "express")
-                with self.assertRaisesRegex(ValidationError, blocked):
-                    await bound.ainvoke(args)
-
-        toolbox = Toolbox(self.device, enabled=Tools(gestures=False, show_emotion=False))
-        self.assertNotIn("express", [tool.name for tool in toolbox.langchain_tools()])
+    async def test_default_actions_without_motion_support(self):
+        self.device.tools = set()
+        tools = Toolbox(self.device).langchain_tools()
+        self.assertEqual([tool.name for tool in tools], ["express", "sleep", "speak", "stay_quiet"])
+        self.assertEqual(set(tools[0].args), {"emotion"})
+        with self.assertRaisesRegex(ValidationError, "gesture"):
+            await tools[0].ainvoke({"emotion": "happy", "gesture": "nod"})
         self.device.call_tool.assert_not_awaited()
         self.device.send.assert_not_awaited()
 
@@ -80,12 +74,6 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             "sent": "sad", "message": "Your expression is now sad.",
             "error": "Your body did not acknowledge the requested action in time",
         })
-
-    def test_disabled_tools_are_omitted(self):
-        enabled = Tools(search_web=False, take_photo=False, sleep=False)
-        toolbox = Toolbox(self.device, self.search, enabled=enabled)
-        names = [tool.name for tool in toolbox.langchain_tools()]
-        self.assertEqual(names, ["express", "turn_head", "speak", "stay_quiet"])
 
     def test_validation_errors_report_invalid_fields(self):
         toolbox = Toolbox(self.device, self.search)
@@ -136,15 +124,17 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             await look_tool.ainvoke({"yaw": 0, "pitch": 20})
 
     def test_registry_settings_match_settings_model(self):
-        self.assertEqual({entry.setting for entry in REGISTRY},
-                         set(Tools.model_fields) - {"show_emotion", "gestures", "search_provider"})
+        self.assertEqual({entry.setting for entry in REGISTRY if entry.setting},
+                         set(Tools.model_fields) - {"search_provider"})
 
-    def test_all_optional_tools_disabled_keeps_turn_taking_tools(self):
-        disabled = Tools(**{name: False for name, field in Tools.model_fields.items() if field.annotation is bool})
+    def test_default_actions_remain_when_all_optional_tools_are_disabled(self):
+        disabled = Tools(search_web=False, take_photo=False)
         toolbox = Toolbox(self.device, self.search, enabled=disabled)
-        self.assertEqual([tool.name for tool in toolbox.langchain_tools()], ["speak", "stay_quiet"])
-        self.assertEqual([tool["name"] for tool in tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=disabled)],
-                         ["speak", "stay_quiet"])
+        tools = toolbox.langchain_tools()
+        self.assertEqual([tool.name for tool in tools], ["express", "sleep", "turn_head", "speak", "stay_quiet"])
+        self.assertEqual(set(tools[0].args), {"emotion", "gesture"})
+        self.assertEqual([tool_schema(tool) for tool in tools],
+                         tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=disabled))
 
     async def test_failed_take_photo_clears_previous_turns_photo(self):
         toolbox = Toolbox(self.device, self.search)

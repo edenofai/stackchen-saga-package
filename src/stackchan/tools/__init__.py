@@ -18,13 +18,12 @@ from .speak import speak
 from .stay_quiet import stay_quiet
 
 
-# Tools with fixed schemas, each under its switch in settings.tools (turn_head's is "look"). The expression schema
-# depends on both settings and firmware capabilities.
+# Tools with fixed schemas. The expression schema depends on firmware capabilities.
 REGISTRY: tuple[ToolEntry, ...] = (
-    ToolEntry("sleep", make_sleep),
-    ToolEntry("search_web", make_search_web, needs_search=True),
-    ToolEntry("look", make_turn_head, device_tool=HEAD),
-    ToolEntry("take_photo", make_take_photo, device_tool=CAMERA),
+    ToolEntry(make_sleep),
+    ToolEntry(make_search_web, setting="search_web", needs_search=True),
+    ToolEntry(make_turn_head, device_tool=HEAD),
+    ToolEntry(make_take_photo, setting="take_photo", device_tool=CAMERA),
 )
 
 # What a fully equipped robot reports; the Admin preview has no connected robot to ask.
@@ -34,7 +33,7 @@ ALL_DEVICE_TOOLS: frozenset[str] = frozenset(
 
 
 def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str], enabled: Tools) -> bool:
-    if not getattr(enabled, entry.setting):
+    if entry.setting is not None and not getattr(enabled, entry.setting):
         return False
     if entry.needs_search and not search:
         return False
@@ -46,8 +45,7 @@ def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str],
 def _build_tools(
     ctx: ToolContext, *, search: bool, device_tools: Collection[str], enabled: Tools,
 ) -> list[BaseTool]:
-    expression = make_express(ctx, device_tools=device_tools, enabled=enabled)
-    tools = [expression] if expression is not None else []
+    tools = [make_express(ctx, device_tools=device_tools)]
     tools.extend(
         entry.factory(ctx)
         for entry in REGISTRY

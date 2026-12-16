@@ -96,9 +96,23 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaisesRegex(Invalid, "realtime: Extra inputs are not permitted"):
             store.save(old_data, tag)
 
-        data["tools"]["sleep"] = expected["tools"]["sleep"] = False
+        data["tools"]["take_photo"] = expected["tools"]["take_photo"] = False
         store.save(data, tag)
         self.assertEqual(json.loads(file.read_text(encoding="utf-8")), expected)
+
+    def test_retired_tool_switches_are_ignored_and_removed_on_save(self):
+        file = copy_settings(self)
+        old = json.loads(file.read_text(encoding="utf-8"))
+        old["tools"].update(show_emotion=False, gestures=False, look=False, sleep=False, search_web=False)
+        file.write_text(json.dumps(old), encoding="utf-8")
+        expected = {"take_photo": True, "search_web": False, "search_provider": old["tools"]["search_provider"]}
+        self.assertEqual(load(file).tools.model_dump(), expected)
+        store = SettingsFile(file)
+        data, tag = store.read()
+        self.assertEqual(data["tools"], expected)
+        self.assertEqual(json.loads(file.read_text(encoding="utf-8")), old)
+        store.save(data, tag)
+        self.assertEqual(json.loads(file.read_text(encoding="utf-8"))["tools"], expected)
 
     def test_environment_names_the_file(self):
         file = copy_settings(self)
@@ -194,13 +208,12 @@ class SettingsTest(unittest.TestCase):
         del data["tools"]
         loaded = config.validate(data)
         self.assertEqual(loaded.tools.model_dump(), {
-            "show_emotion": True, "look": True, "gestures": True,
-            "take_photo": True, "search_web": True, "search_provider": "duckduckgo", "sleep": True,
+            "take_photo": True, "search_web": True, "search_provider": "duckduckgo",
         })
         with self.assertRaises(Invalid):
-            config.validate({**data, "tools": {"gestures": "yes"}})
+            config.validate({**data, "tools": {"take_photo": "yes"}})
         with self.assertRaises(Invalid):
-            config.validate({**data, "tools": {"nod": False}})  # grouped under gestures, not separate fields
+            config.validate({**data, "tools": {"gestures": False}})
 
 
 class PromptsTest(unittest.TestCase):

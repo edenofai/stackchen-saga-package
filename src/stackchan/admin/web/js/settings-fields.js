@@ -35,7 +35,7 @@ function children(path, node, ctx, layout = "rows") {
     if (layout === "toggles" && key === "search_web") {
       const toggle = renderField([...path, key], child, value[key], ctx, layout);
       const provider = renderField([...path, "search_provider"], node.properties.search_provider,
-                                   value.search_provider, ctx, "compact");
+                                   value.search_provider, ctx);
       provider.hidden = !value.search_web;
       toggle.append(provider);
       return toggle;
@@ -50,7 +50,6 @@ function children(path, node, ctx, layout = "rows") {
 export function renderSection(path, node, ctx) {
   const key = path.at(-1);
   const message = h("p", { class: "error", hidden: true });
-  const toggleGrid = key === "tools";
   const meta = key === "server" ? h("span", { class: "meta-pill" }, "Restart required") : null;
   const box = h("details", { class: "card section", open: true, "data-section": key },
     h("summary", {},
@@ -60,7 +59,7 @@ export function renderSection(path, node, ctx) {
       h("span", { class: "section-end" }, meta, h("span", { class: "chev", "aria-hidden": "true" }))),
     h("div", { class: "section-body" },
       message,
-      children(path, node, ctx, toggleGrid ? "toggles" : "rows")));
+      children(path, node, ctx, key === "tools" ? "toggles" : "rows")));
   ctx.register(path.join("."), { box, message });
   return box;
 }

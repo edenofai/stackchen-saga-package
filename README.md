@@ -19,7 +19,7 @@ The firmware handles Adam’s face and movements. The bridge on your computer ha
 - **Local on Apple Silicon.** Runs Qwen3-ASR with Kokoro or Fish Audio S2 Pro for speech synthesis. The same LangChain agent works with local models, ChatGPT, Claude, and Gemini.
 - **Speaker recognition and people memory.** The bridge uses ECAPA-TDNN voiceprints to help Adam recognize who’s speaking and recall the notes you keep about them. He records samples through the robot’s microphone, and the bridge saves only the voiceprints.
 - **Persistent conversation memory.** The bridge saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
-- **Vision, web search, and robot tools.** Enable or disable tools for on-demand in-memory camera photos, live web search, head turns, gestures, and sleep. The sleep tool says goodbye, re-centers the head, and closes the session.
+- **Robot behavior and optional tools.** Adam can show emotions and go to sleep by default. He can also turn his head and gesture when the firmware supports it. You can enable or disable camera photos and live web search independently.
 - **Built-in web admin console.** Open `/admin` to monitor robot connection, battery, Wi-Fi, and live logs; edit prompts and inspect the assembled system prompt and tools; manage people and record voices; and tune servers, models, voices, speech bubbles, and tools live.
 
 ### The firmware
@@ -139,7 +139,7 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 
 - **Memory** lists the people Adam knows. The bridge adds each person’s name and notes to the system prompt from the next conversation. Wake Adam, wait for his greeting, then press **Record** for each of the five sentences and read it aloud in any language. He stays quiet while his microphone records. Each sample stops when you pause and shows how many seconds of speech it captured. You can retry or skip a sentence that fails. The first new sample replaces the old voiceprint when you record again.
 
-- **Settings** edits `settings.json`. Choose the server address, language model provider, model, local reasoning effort, and speech models and voices. **Speech** lets you preview voices with **Test** and toggle the speech bubble. **Tools** includes the Web search provider and individual tool switches. Robot timings and head limits stay in code. Saved settings apply from the next conversation; server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
+- **Settings** edits `settings.json`. Choose the server address, language model provider, model, local reasoning effort, and speech models and voices. **Speech** lets you preview voices with **Test** and toggle the speech bubble. Under **Tools**, switch **Take photo** and **Web search** on or off and choose a search provider. Robot timings and head limits stay in code. Saved settings apply from the next conversation. Server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)
 

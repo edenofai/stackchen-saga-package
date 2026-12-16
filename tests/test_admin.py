@@ -308,11 +308,10 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
     async def test_tools_setting_updates_preview_without_restart(self):
         path = "/admin/api/settings"
         _, body, tag = await self.api("GET", path)
-        body["data"]["tools"]["gestures"] = False
+        self.assertEqual(set(body["data"]["tools"]), {"take_photo", "search_web", "search_provider"})
         body["data"]["tools"]["take_photo"] = False
         status, _, _ = await self.api("PUT", path, {"data": body["data"]}, tag)
         self.assertEqual(status, 200)
-        self.assertFalse(self.running.tools.gestures)
         self.assertFalse(self.running.tools.take_photo)
 
         _, after, tag = await self.api("GET", path)
@@ -323,16 +322,16 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([tool["name"] for tool in preview["tools"]],
                          ["express", "sleep", "search_web", "turn_head", "speak", "stay_quiet"])
         expression = preview["tools"][0]["parameters"]["properties"]
-        self.assertEqual(set(expression), {"emotion"})
+        self.assertEqual(set(expression), {"emotion", "gesture"})
         self.assertIn("happy", expression["emotion"]["enum"])
 
-        after["data"]["tools"].update(gestures=True, show_emotion=False, look=False)
+        after["data"]["tools"]["search_web"] = False
         self.assertEqual((await self.api("PUT", path, {"data": after["data"]}, tag))[0], 200)
         _, preview, _ = await self.api("GET", "/admin/api/preview")
         self.assertEqual([tool["name"] for tool in preview["tools"]],
-                         ["express", "sleep", "search_web", "speak", "stay_quiet"])
+                         ["express", "sleep", "turn_head", "speak", "stay_quiet"])
         expression = preview["tools"][0]["parameters"]["properties"]
-        self.assertEqual(set(expression), {"gesture"})
+        self.assertEqual(set(expression), {"emotion", "gesture"})
         self.assertEqual(expression["gesture"]["enum"], ["nod", "shake_head"])
 
     async def test_missing_tavily_key_does_not_block_saves(self):

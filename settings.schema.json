@@ -134,24 +134,6 @@
     "Tools": {
       "additionalProperties": false,
       "properties": {
-        "show_emotion": {
-          "default": true,
-          "description": "Change the expression on StackChan's screen.",
-          "title": "Show emotion",
-          "type": "boolean"
-        },
-        "look": {
-          "default": true,
-          "description": "Turn StackChan's head to specific angles.",
-          "title": "Look",
-          "type": "boolean"
-        },
-        "gestures": {
-          "default": true,
-          "description": "Nod and shake StackChan's head.",
-          "title": "Gestures",
-          "type": "boolean"
-        },
         "take_photo": {
           "default": true,
           "description": "Capture a photo with StackChan's camera.",
@@ -173,12 +155,6 @@
           ],
           "title": "Search provider",
           "type": "string"
-        },
-        "sleep": {
-          "default": true,
-          "description": "Close the session when told goodbye, so StackChan can fall asleep.",
-          "title": "Sleep",
-          "type": "boolean"
         }
       },
       "title": "Tools",
@@ -301,7 +277,7 @@
     },
     "tools": {
       "$ref": "#/$defs/Tools",
-      "description": "Choose which tools StackChan can use."
+      "description": "Choose which optional tools StackChan can use."
     },
     "$schema": {
       "type": "string"

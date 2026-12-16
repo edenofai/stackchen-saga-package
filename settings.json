@@ -28,12 +28,8 @@
     "show_speech_bubble": false
   },
   "tools": {
-    "show_emotion": true,
-    "look": true,
-    "gestures": true,
     "take_photo": true,
     "search_web": true,
-    "search_provider": "tavily",
-    "sleep": true
+    "search_provider": "tavily"
   }
 }

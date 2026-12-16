@@ -48,8 +48,8 @@ class ToolContext:
 class ToolEntry:
     """Static registry entry linking a tool factory to its setting and availability requirements."""
 
-    setting: str  # field name on settings.Tools
     factory: Callable[[ToolContext], BaseTool]
+    setting: str | None = None  # field name on settings.Tools, if optional
     device_tool: str | None = None
     needs_search: bool = False
 

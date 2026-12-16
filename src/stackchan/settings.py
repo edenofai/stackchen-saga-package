@@ -151,12 +151,6 @@ class Speech(Section):
 
 
 class Tools(Section):
-    show_emotion: bool = Field(True, strict=True, title="Show emotion",
-                               description="Change the expression on StackChan's screen.")
-    look: bool = Field(True, strict=True, title="Look",
-                       description="Turn StackChan's head to specific angles.")
-    gestures: bool = Field(True, strict=True, title="Gestures",
-                           description="Nod and shake StackChan's head.")
     take_photo: bool = Field(True, strict=True, title="Take photo",
                              description="Capture a photo with StackChan's camera.")
     search_web: bool = Field(True, strict=True, title="Web search",
@@ -164,8 +158,6 @@ class Tools(Section):
     search_provider: Literal["duckduckgo", "tavily"] = Field(
         "duckduckgo", title="Search provider",
         description="DuckDuckGo needs no API key. Tavily requires TAVILY_API_KEY in .env.")
-    sleep: bool = Field(True, strict=True, title="Sleep",
-                        description="Close the session when told goodbye, so StackChan can fall asleep.")
 
 
 class Settings(Section):
@@ -178,7 +170,7 @@ class Settings(Section):
     server: Server = Field(title="Server", description="Set the address and port the bridge listens on.")
     llm: LanguageModel = Field(title="Language Model", description="Choose the language model.")
     speech: Speech = Field(title="Speech", description="Choose how StackChan listens and speaks.")
-    tools: Tools = Field(default_factory=Tools, title="Tools", description="Choose which tools StackChan can use.")
+    tools: Tools = Field(default_factory=Tools, title="Tools", description="Choose which optional tools StackChan can use.")
     _root: Path = PrivateAttr(default_factory=Path.cwd)
 
     def path(self, name):
@@ -238,6 +230,9 @@ def _read_document(text):
     data = json.loads(text)
     if isinstance(data, dict):
         data.pop("realtime", None)
+        if isinstance(data.get("tools"), dict):
+            for key in ("show_emotion", "look", "gestures", "sleep"):
+                data["tools"].pop(key, None)
         if "llm" not in data and isinstance(data.get("local"), dict):
             local = data.pop("local")
             if "model" in local:

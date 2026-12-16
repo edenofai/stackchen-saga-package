@@ -6,7 +6,6 @@ from typing import Literal
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field, create_model
 
-from ..settings import Tools
 from ._base import ToolArgs, ToolContext, handle_device_errors
 from ._head import NATIVE_GESTURES
 
@@ -23,19 +22,15 @@ GESTURE_GUIDANCE = {
 }
 
 
-def make_express(ctx: ToolContext, *, device_tools: Collection[str], enabled: Tools) -> BaseTool | None:
-    gestures = tuple(
-        name for name, endpoint in NATIVE_GESTURES.items() if enabled.gestures and endpoint in device_tools
-    )
-    fields = {}
+def make_express(ctx: ToolContext, *, device_tools: Collection[str]) -> BaseTool:
+    gestures = tuple(name for name, endpoint in NATIVE_GESTURES.items() if endpoint in device_tools)
     # Factories keep the internal defaults out of the model-facing schema.
-    if enabled.show_emotion:
-        fields["emotion"] = (Literal[EMOTIONS], Field(default_factory=lambda: None, description="Face to display."))
+    fields = {
+        "emotion": (Literal[EMOTIONS], Field(default_factory=lambda: None, description="Face to display.")),
+    }
     if gestures:
         guidance = " ".join(GESTURE_GUIDANCE[name] for name in gestures)
         fields["gesture"] = (Literal[gestures], Field(default_factory=lambda: None, description=guidance))
-    if not fields:
-        return None
 
     args = create_model("ExpressArgs", __base__=ToolArgs, **fields)
 
