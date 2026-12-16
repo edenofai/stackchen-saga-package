@@ -15,8 +15,8 @@
   },
   "speech": {
     "asr": "mlx-community/Qwen3-ASR-1.7B-8bit",
-    "tts": "mlx-community/Kokoro-82M-bf16",
-    "fish_voice": "",
+    "tts": "mlx-community/fish-audio-s2-pro-8bit",
+    "fish_voice": "elon_calm",
     "voices": {
       "english": "am_michael",
       "mandarin": "zm_yunjian",
