@@ -25,7 +25,25 @@ CLOUD = {
 TIMEOUT = 5  # seconds to wait for the model list
 LIST_TTL = {"local": 10, **dict.fromkeys(CLOUD, 60)}
 GEMINI_API_VERSION = "v1beta"
-GEMINI_25_BUDGETS = {"low": 1024, "medium": 4096, "high": 8192}
+
+_STANDARD_EFFORTS = ["low", "medium", "high"]
+_EXTENDED_EFFORTS = [*_STANDARD_EFFORTS, "xhigh", "max"]
+# The bundled profiles miss some levels and list unsupported options for some models.
+_OPENAI_EFFORT_OVERRIDES = {
+    "gpt-5-pro": [],  # fixed at high
+    "gpt-5.2-pro": ["medium", "high", "xhigh"],
+    "gpt-5.4-pro": ["medium", "high", "xhigh"],
+    "gpt-5.5-pro": ["medium", "high", "xhigh"],
+    "gpt-6.1-sol": _EXTENDED_EFFORTS,
+    "gpt-6.1-terra": ["none", *_EXTENDED_EFFORTS],
+    "gpt-6.3-astra": _EXTENDED_EFFORTS,
+    **dict.fromkeys(("o1", "o3", "o3-mini", "o4-mini"), _STANDARD_EFFORTS),
+}
+_CLAUDE_ADAPTIVE_OPT_IN = {"claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6"}
+_GEMINI_BUDGET_MODEL = "gemini-2.5-flash-lite"
+_GEMINI_BUDGETS = {"none": 0, "low": 1024, "medium": 4096, "high": 8192}
+# The Gemini Developer API routes these legacy IDs to newer models.
+_GEMINI_REDIRECTS = {"gemini-2.5-flash": "gemini-3.5-flash-lite", "gemini-2.5-pro": "gemini-3.8-flash"}
 
 
 @cache
@@ -39,42 +57,44 @@ def _profiles(provider):
         return {}
 
 
-def _uses_budget(provider, model):
-    return provider == "gemini" and model.startswith("gemini-2.5-")
-
-
 def reasoning_levels(provider, model):
     """Levels the picker can offer and the agent can safely send."""
-    if _uses_budget(provider, model):
-        return list(GEMINI_25_BUDGETS)
     if provider == "openai":
         model = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model)
-        # Some OpenAI profiles omit effort levels or advertise levels the endpoint rejects.
-        if model == "gpt-5-pro" or "-chat-" in model:
+        if "-chat-" in model:
             return []
-        if model in ("gpt-5.2-pro", "gpt-5.4-pro", "gpt-5.5-pro"):
-            return ["medium", "high", "xhigh"]
-        if model == "gpt-6.1-sol":
-            return ["low", "medium", "high", "xhigh", "max"]
-        if model == "gpt-6.1-terra":
-            return ["none", "low", "medium", "high", "xhigh", "max"]
-        if model in ("o1", "o3", "o3-mini", "o4-mini"):
-            return ["low", "medium", "high"]
+        if model in _OPENAI_EFFORT_OVERRIDES:
+            return _OPENAI_EFFORT_OVERRIDES[model]
+    elif provider == "anthropic" and model == "claude-haiku-5-5":
+        return _EXTENDED_EFFORTS
+    elif provider == "gemini":
+        model = model.removeprefix("models/")
+        if model == _GEMINI_BUDGET_MODEL:
+            return list(_GEMINI_BUDGETS)
+        model = _GEMINI_REDIRECTS.get(model, model)
+        if model == "gemini-3.8-flash":
+            return _STANDARD_EFFORTS
     return _profiles(provider).get(model, {}).get("reasoning_effort_levels", [])
 
 
 def reasoning_choices(provider, models):
-    return {model: levels for model in models if model and (levels := reasoning_levels(provider, model))}
+    return {model: levels for model in dict.fromkeys(models) if model and (levels := reasoning_levels(provider, model))}
 
 
 def reasoning_params(config):
-    if config.provider == "local":
+    provider, model = config.provider, config.model
+    if provider == "local":
         return {} if config.reasoning == "not supported" else {"reasoning_effort": config.reasoning}
-    effort = getattr(config, f"{config.provider}_reasoning")
-    if effort == "default" or effort not in reasoning_levels(config.provider, config.model):
+    effort = getattr(config, f"{provider}_reasoning")
+    if effort == "default" or effort not in reasoning_levels(provider, model):
         return {}
-    if _uses_budget(config.provider, config.model):
-        return {"thinking_budget": GEMINI_25_BUDGETS[effort]}
+    if provider == "anthropic":
+        params = {"output_config": {"effort": effort}}
+        if model in _CLAUDE_ADAPTIVE_OPT_IN:
+            params["thinking"] = {"type": "adaptive", "display": "omitted"}
+        return params
+    if provider == "gemini" and model.removeprefix("models/") == _GEMINI_BUDGET_MODEL:
+        return {"thinking_budget": _GEMINI_BUDGETS[effort]}
     return {"reasoning_effort": effort}
 
 

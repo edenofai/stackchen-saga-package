@@ -77,7 +77,8 @@ class SettingsTest(unittest.TestCase):
         file = copy_settings(self)
         expected = json.loads(file.read_text(encoding="utf-8"))
         expected["llm"].update(provider="local", local_model="preferred-model", openai_model="",
-                               anthropic_model="", gemini_model="")
+                               anthropic_model="", gemini_model="", openai_reasoning="default",
+                               anthropic_reasoning="default", gemini_reasoning="default")
         old_data = {**expected, "realtime": {"model": "old-model", "voice": "old-voice"}}
         old_data.pop("llm")
         old_data["tools"] = expected["tools"].copy()
@@ -132,22 +133,28 @@ class SettingsTest(unittest.TestCase):
             config.validate({**data, "llm": {**data["llm"], "reasoning": "maximum"}})
 
     def test_cloud_reasoning_defaults_and_model_changes(self):
-        for provider, model, effort in [
-            ("openai", "gpt-6-luna", "none"),
-            ("openai", "gpt-5-mini-2025-08-07", "minimal"),
-            ("anthropic", "claude-sonnet-4-6", "low"),
-            ("gemini", "gemini-3-flash-preview", "minimal"),
+        for provider, model, effort, expected in [
+            ("openai", "gpt-6-luna", "none", {"reasoning_effort": "none"}),
+            ("openai", "gpt-5-mini-2025-08-07", "minimal", {"reasoning_effort": "minimal"}),
+            ("anthropic", "claude-haiku-5-5", "low", {"output_config": {"effort": "low"}}),
+            ("gemini", "models/gemini-3-flash-preview", "minimal", {"reasoning_effort": "minimal"}),
+            ("gemini", "gemini-2.5-flash", "minimal", {"reasoning_effort": "minimal"}),
+            ("gemini", "gemini-2.5-pro", "low", {"reasoning_effort": "low"}),
+            ("gemini", "models/gemini-2.5-flash-lite", "none", {"thinking_budget": 0}),
         ]:
             with self.subTest(provider=provider, model=model):
                 data = {"provider": provider, f"{provider}_model": model, "reasoning": "high"}
                 self.assertEqual(llm.reasoning_params(config.LanguageModel(**data)), {})
                 data[f"{provider}_reasoning"] = effort
-                self.assertEqual(llm.reasoning_params(config.LanguageModel(**data)), {"reasoning_effort": effort})
+                self.assertEqual(llm.reasoning_params(config.LanguageModel(**data)), expected)
                 data[f"{provider}_model"] = "unknown"
                 self.assertEqual(llm.reasoning_params(config.LanguageModel(**data)), {})
         self.assertNotIn("none", llm.reasoning_levels("openai", "gpt-5-mini"))
         self.assertNotIn("low", llm.reasoning_levels("openai", "gpt-5.4-pro"))
+        self.assertIn("max", llm.reasoning_levels("openai", "gpt-6.3-astra"))
+        self.assertNotIn("minimal", llm.reasoning_levels("gemini", "gemini-2.5-pro"))
         self.assertNotIn("medium", llm.reasoning_levels("gemini", "gemini-3-pro-preview"))
+        self.assertEqual(llm.reasoning_levels("gemini", "gemini-2.5-flash-image"), [])
 
     def test_base_url_defaults_to_lm_studio(self):
         """A settings.json from before the base_url setting still loads, with LM Studio's server as before."""

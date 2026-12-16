@@ -529,6 +529,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
             _, offline, _ = await self.api("GET", "/admin/api/models?provider=openai")
             self.assertIn("minimal", offline["reasoning"]["gpt-5-mini"])
+            _, draft, _ = await self.api("GET", "/admin/api/models?provider=openai&model=gpt-6-luna")
+            self.assertEqual(draft["models"], [])
+            self.assertIn("none", draft["reasoning"]["gpt-6-luna"])
 
     async def test_models(self):
         self.enterContext(mock.patch.dict(os.environ, {"LLM_API_KEY": "local-key", "OPENAI_API_KEY": "cloud-key"}))

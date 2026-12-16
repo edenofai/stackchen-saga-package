@@ -94,22 +94,27 @@ export async function load() {
   loadSettings(await api("/admin/api/settings"));
 }
 
-function syncReasoning(modelChanged = false) {
+function syncReasoning() {
   const { provider = "local" } = draft.llm || {};
   if (provider === "local") return;
   const model = draft.llm[`${provider}_model`];
-  const levels = fields.get(`llm.${provider}_model`).reasoning?.[model] || [];
+  const levels = fields.get(`llm.${provider}_model`).reasoning?.get(model) ?? [];
   const name = `${provider}_reasoning`;
   const field = fields.get(`llm.${name}`);
   field.box.hidden = !levels.length;
+  if (!levels.length) return;
   field.options ??= [...field.control.options];
-  put(field.control, field.options.filter(({ value }) => value === "default" || levels.includes(value)));
-  const value = levels.includes(draft.llm[name]) ? draft.llm[name] : "default";
+  const options = field.options.filter(({ value }) => value === "default" || levels.includes(value));
+  const value = draft.llm[name] ?? "default";
+  if (value !== "default" && !levels.includes(value)) {
+    const label = field.options.find((option) => option.value === value)?.label ?? value;
+    options.push(h("option", { value, disabled: true }, `${label} (using model default)`));
+  }
+  put(field.control, options);
   field.control.value = value;
-  if (modelChanged) draft.llm[name] = value;
 }
 
-// Update only the active model picker so its validation message survives a slow lookup.
+// Keep the field and its validation message mounted during discovery.
 async function relist() {
   const { provider = "local", base_url = "" } = draft.llm || {};
   const local = provider === "local";
@@ -132,7 +137,8 @@ async function relist() {
   put(control, h("option", { value: "" }, "Loading available models…"));
   note.hidden = true;
 
-  const query = new URLSearchParams(local ? { provider, url: base_url } : { provider });
+  const params = local ? { provider, url: base_url } : { provider, model: draft.llm?.[name] ?? "" };
+  const query = new URLSearchParams(params);
   let result;
   try {
     result = await get(`/admin/api/models?${query}`);
@@ -152,8 +158,10 @@ async function relist() {
     control.prepend(h("option", { value: saved }, error ? saved : `${saved} (not listed)`));
   }
   control.value = saved;
-  active.reasoning = result.reasoning;
-  syncReasoning();
+  if (!local) {
+    active.reasoning = new Map(Object.entries(result.reasoning ?? {}));
+    syncReasoning();
+  }
   if (error) {
     put(note, error, " ", subtle("Retry", relist));
     note.hidden = false;
@@ -196,7 +204,7 @@ function setValue(path, value) {
     if (value !== "local") clearError(["llm", "base_url"]);
     relist();
   }
-  if (key.startsWith("llm.") && key.endsWith("_model")) syncReasoning(true);
+  if (path[0] === "llm" && (key.endsWith("_model") || key.endsWith("_reasoning"))) syncReasoning();
   if (key === "speech.tts") {
     stopPreview();
     syncSpeech();

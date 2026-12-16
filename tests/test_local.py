@@ -627,17 +627,18 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
         server = web.Application()
         server.router.add_post("/v1/messages", claude)
+        server.router.add_post("/v1beta/models/gemini-2.5-flash-lite:streamGenerateContent", gemini)
         server.router.add_post("/v1beta/models/gemini-2.5-flash:streamGenerateContent", gemini)
         server.router.add_post("/v1beta/models/gemini-3-flash-preview:streamGenerateContent", gemini)
         upstream = TestServer(server)
         await upstream.start_server()
         self.addAsyncCleanup(upstream.close)
 
-        async def check_reply(provider, model, key):
+        async def check_reply(provider, model, key, effort="low"):
             cloud = llm.CLOUD[provider]._replace(url=str(upstream.make_url("")).rstrip("/"))
             os.environ[cloud.key_env] = key
             self.speech.spoken.clear()
-            options = {f"{provider}_model": model, f"{provider}_reasoning": "low"}
+            options = {f"{provider}_model": model, f"{provider}_reasoning": effort}
             with mock.patch.dict(llm.CLOUD, {provider: cloud}), self.saved(provider=provider, **options):
                 async with asyncio.timeout(15):
                     device, _ = await self.connect([])
@@ -647,13 +648,16 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.speech.spoken, [(f"Hello from {cloud.label}!", "english")])
 
         await check_reply("anthropic", "claude-sonnet-4-6", "claude-key")
+        await check_reply("gemini", "models/gemini-2.5-flash-lite", "gemini-key", "none")
         await check_reply("gemini", "gemini-2.5-flash", "gemini-key")
         # The robot uses the same Gemini API as the picker even on a Mac configured for Vertex AI.
         with mock.patch.dict(os.environ, GOOGLE_GENAI_USE_VERTEXAI="true", GOOGLE_GENAI_API_VERSION="v1"):
             await check_reply("gemini", "gemini-3-flash-preview", "gemini-key")
-        claude_request, flash, preview = self.requests
+        claude_request, lite, flash, preview = self.requests
         self.assertEqual(claude_request["output_config"]["effort"], "low")
-        self.assertEqual(flash["generationConfig"]["thinkingConfig"], {"thinking_budget": 1024})
+        self.assertEqual(claude_request["thinking"], {"type": "adaptive", "display": "omitted"})
+        self.assertEqual(lite["generationConfig"]["thinkingConfig"], {"thinking_budget": 0})
+        self.assertEqual(flash["generationConfig"]["thinkingConfig"], {"thinking_level": "LOW"})
         self.assertEqual(preview["generationConfig"]["thinkingConfig"], {"thinking_level": "LOW"})
 
     async def test_saved_model_applies_from_the_next_conversation(self):

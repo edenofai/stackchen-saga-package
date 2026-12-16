@@ -33,7 +33,6 @@ async def chat_model(config):
 
     if config.provider == "gemini":
         gemini = await asyncio.to_thread(import_module, "langchain_google_genai")
-        # A bare ID lets the Google SDK prepend a Vertex publisher path from the environment.
         model = "models/" + config.model.removeprefix("models/")
         chat = gemini.ChatGoogleGenerativeAI(model=model, api_key=key, base_url=url, vertexai=False,
                                              api_version=llm.GEMINI_API_VERSION, use_interactions_api=False,
