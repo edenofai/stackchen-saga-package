@@ -1,6 +1,7 @@
 """Compile a single static drawing on the bridge and send it to StackChan."""
 
 import asyncio
+from contextlib import suppress
 import logging
 from math import inf
 from pathlib import Path
@@ -34,10 +35,14 @@ async def compile_scene(code: str) -> str:
     if len(source) > 8192:
         raise ValueError("Drawing source exceeds 8192 bytes")
     worker = Path(__file__).with_name("_draw.py")
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-I", str(worker), env={}, cwd=worker.parent,
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", str(worker), env={}, cwd=worker.parent,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        logging.debug("Could not start drawing compiler: %r", exc)
+        raise ValueError("Could not start the drawing compiler") from exc
     try:
         async with asyncio.timeout(2):
             output, error = await proc.communicate(source)
@@ -45,7 +50,8 @@ async def compile_scene(code: str) -> str:
         raise ValueError("Drawing took too long") from None
     finally:
         if proc.returncode is None:
-            proc.kill()
+            with suppress(ProcessLookupError):
+                proc.kill()
             await proc.wait()
     if proc.returncode or not 0 < len(output) <= 4096:
         detail = error.decode(errors="replace").strip().splitlines()
@@ -87,6 +93,8 @@ def make_show(ctx: ToolContext) -> BaseTool:
                         ctx.show_until = monotonic() + duration if accepted else previous
             if not accepted:
                 return {"error": "The screen rejected the drawing"}
+            if ctx.show_until == 0.0:
+                return {"error": "The drawing was dismissed"}
             return {"success": True, "message": "The drawing is on screen."}
 
     return show

@@ -40,11 +40,9 @@ void Hal::xiaozhi_mcp_init()
         "self.screen.show", "Show a static drawing. An empty scene with zero duration dismisses it.",
         PropertyList({Property("scene", kPropertyTypeString).SetMaxLength(show::kMaxBytes),
                       Property("duration", kPropertyTypeInteger, 0, 30)}),
-        [](const PropertyList& properties) -> ToolResult {
-            if (!hal_bridge::show_drawing(properties["scene"].value<std::string>(), properties["duration"].value<int>())) {
-                return std::unexpected("Invalid drawing or screen unavailable");
-            }
-            return true;
+        [](const PropertyList& properties) -> ReturnValue {
+            return hal_bridge::show_drawing(properties["scene"].value<std::string>(),
+                                            properties["duration"].value<int>());
         });
 
     // System Prompt：

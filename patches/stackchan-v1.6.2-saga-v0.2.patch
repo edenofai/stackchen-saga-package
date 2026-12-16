@@ -1329,7 +1329,7 @@ index 3ca8a143910f2dfc8aa9b7cfddc59f5d3e6413e5..485c4a8114ae3b44f366935cd751f541
      motion.setAutoTorqueReleaseEnabled(true);
  
 diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
-index 0d738517145291bc5dee83a17a5e3bfac6f355e6..1351deb3b3ef6be9e342591647de4d63639ef79b 100644
+index 0d738517145291bc5dee83a17a5e3bfac6f355e6..b55c71e29228894433f0e57e9b4415dd727ff13e 100644
 --- a/firmware/main/hal/hal_mcp.cpp
 +++ b/firmware/main/hal/hal_mcp.cpp
 @@ -8,6 +8,9 @@
@@ -1342,7 +1342,7 @@ index 0d738517145291bc5dee83a17a5e3bfac6f355e6..1351deb3b3ef6be9e342591647de4d63
  
  using namespace stackchan;
  
-@@ -20,6 +23,30 @@ void Hal::xiaozhi_mcp_init()
+@@ -20,6 +23,28 @@ void Hal::xiaozhi_mcp_init()
      // https://github.com/78/xiaozhi-esp32/blob/main/docs/mcp-usage.md
      auto& mcp_server = McpServer::GetInstance();
  
@@ -1363,17 +1363,15 @@ index 0d738517145291bc5dee83a17a5e3bfac6f355e6..1351deb3b3ef6be9e342591647de4d63
 +        "self.screen.show", "Show a static drawing. An empty scene with zero duration dismisses it.",
 +        PropertyList({Property("scene", kPropertyTypeString).SetMaxLength(show::kMaxBytes),
 +                      Property("duration", kPropertyTypeInteger, 0, 30)}),
-+        [](const PropertyList& properties) -> ToolResult {
-+            if (!hal_bridge::show_drawing(properties["scene"].value<std::string>(), properties["duration"].value<int>())) {
-+                return std::unexpected("Invalid drawing or screen unavailable");
-+            }
-+            return true;
++        [](const PropertyList& properties) -> ReturnValue {
++            return hal_bridge::show_drawing(properties["scene"].value<std::string>(),
++                                            properties["duration"].value<int>());
 +        });
 +
      // System Prompt：
      // You can control the robot's head. Use get_yaw and get_pitch to sense current position. Use set_yaw for horizontal
      // movement and set_pitch for vertical movement. All angles are in degrees.
-@@ -69,6 +96,31 @@ void Hal::xiaozhi_mcp_init()
+@@ -69,6 +94,31 @@ void Hal::xiaozhi_mcp_init()
                             return true;
                         });
  

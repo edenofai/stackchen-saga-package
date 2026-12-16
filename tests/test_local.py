@@ -238,6 +238,13 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await device.close()
 
     async def test_silent_show_and_abort(self):
+        finish_cleanup = asyncio.Event()
+
+        async def close_interrupted_calls(*args):
+            await finish_cleanup.wait()
+
+        self.enterContext(mock.patch("stackchan.local.backend.agent.close_interrupted_calls",
+                                     side_effect=close_interrupted_calls))
         async with asyncio.timeout(10):
             device, _ = await self.connect([tools.SHOW])
             self.replies = [sse(call("show", {"code": "lv.label('Hi',30,60)"}),
@@ -247,11 +254,12 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             request = (await device.receive_json())["payload"]
             self.assertEqual(request["params"], {"name": tools.SHOW, "arguments": {
                 "scene": "label FFC24A 30 60 20 Hi", "duration": 10}})
-            await device.send_json({"type": "mcp", "payload": {"id": request["id"], "result": {
-                "content": [{"type": "text", "text": "true"}]}}})
-            await device.send_json({"type": "abort"})
-            clear = (await device.receive_json())["payload"]
-            self.assertEqual(clear["params"], {"name": tools.SHOW, "arguments": {"scene": "", "duration": 0}})
+            try:
+                await device.send_json({"type": "abort"})
+                clear = (await device.receive_json())["payload"]
+                self.assertEqual(clear["params"], {"name": tools.SHOW, "arguments": {"scene": "", "duration": 0}})
+            finally:
+                finish_cleanup.set()
             self.assertEqual(self.speech.spoken, [])
             await device.close()
 

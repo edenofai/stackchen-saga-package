@@ -56,6 +56,12 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
         self.device.call_tool.assert_not_awaited()
         self.assertEqual(await compile_scene("lv.label('OK',0,0)"), "label FFC24A 0 0 20 OK")
 
+    async def test_compiler_start_failure_returns_a_tool_error(self):
+        with patch("stackchan.tools.show.asyncio.create_subprocess_exec", side_effect=OSError):
+            result = await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
+        self.assertEqual(result, {"error": "Could not start the drawing compiler"})
+        self.device.call_tool.assert_not_awaited()
+
     async def test_sleep_clears_once_without_waiting_for_event_reader(self):
         await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
         await self.tools["sleep"].ainvoke({})
@@ -97,6 +103,7 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
             return True
 
         self.device.call_tool.side_effect = acknowledge
-        await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
+        result = await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
+        self.assertEqual(result, {"error": "The drawing was dismissed"})
         await dismiss_show(self.toolbox)
         self.device.rpc.assert_awaited_once()

@@ -216,13 +216,17 @@ class Conversation:
             await self.cancel()
 
     async def cancel(self):
-        if self.reply:
-            self.reply.cancel()
-            await asyncio.gather(self.reply, return_exceptions=True)
+        reply = self.reply
+        if reply:
+            reply.cancel()
+            await asyncio.gather(reply, return_exceptions=True)
             self.reply = None
-            await agent.close_interrupted_calls(self.agent(), self.config)
-        await dismiss_show(self.toolbox)
-        await self.device.stop()
+        try:
+            await dismiss_show(self.toolbox)
+            await self.device.stop()
+        finally:
+            if reply:
+                await agent.close_interrupted_calls(self.agent(), self.config)
 
     async def answer(self, utterance, heard_at, previous=None):
         """Reply to an utterance's PCM, or to the words of the English wake word, which the robot recognized."""
