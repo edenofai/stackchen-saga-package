@@ -22,6 +22,7 @@ CLOUD = {
 }
 TIMEOUT = 5  # seconds to wait for the model list
 LIST_TTL = {"local": 10, **dict.fromkeys(CLOUD, 60)}
+GEMINI_API_VERSION = "v1beta"
 
 
 class ModelError(RuntimeError):
@@ -85,34 +86,42 @@ def _gemini_chat(model):
 
 
 async def _list_ids(http, provider, url, key):
-    headers = {"Authorization": f"Bearer {key}"}
+    gemini = provider == "gemini"
     params = {}
-    if provider == "anthropic":
-        url += "/v1"
-        headers["anthropic-version"] = "2026-10-21"
-        params["limit"] = 1000
-    elif provider == "gemini":
-        url += "/v1beta"
+    if gemini:
+        url += f"/{GEMINI_API_VERSION}"
         headers = {"x-goog-api-key": key}
         params["pageSize"] = 1000
+    else:
+        headers = {"Authorization": f"Bearer {key}"}
+        if provider == "anthropic":
+            url += "/v1"
+            headers["anthropic-version"] = "2026-10-21"
+            params["limit"] = 1000
 
     ids = []
+    seen = set()
     while True:
-        async with http.get(f"{url}/models", headers=headers, params=params, allow_redirects=False) as response:
+        async with http.get(f"{url}/models", headers=headers, params=params,
+                            allow_redirects=provider == "local") as response:
             page = await response.json()
-        models = page["models" if provider == "gemini" else "data"]
+        models = page["models" if gemini else "data"]
         if not isinstance(models, list):
             raise ValueError("Invalid model list")
-        if provider == "gemini":
+        if gemini:
             ids.extend(m["name"].removeprefix("models/") for m in models if _gemini_chat(m))
-            if not page.get("nextPageToken"):
+            cursor = page.get("nextPageToken")
+            if cursor is None or cursor == "":
                 return ids
-            params["pageToken"] = page["nextPageToken"]
         else:
             ids.extend(m["id"] for m in models)
             if provider != "anthropic" or not page.get("has_more"):
                 return ids
-            params["after_id"] = page["last_id"]
+            cursor = page["last_id"]
+        if not isinstance(cursor, str) or not cursor.strip() or cursor in seen:
+            raise ValueError("Invalid model list cursor")
+        seen.add(cursor)
+        params["pageToken" if gemini else "after_id"] = cursor
 
 
 async def _fetch_models(provider, url, key):
@@ -124,8 +133,12 @@ async def _fetch_models(provider, url, key):
             raise ValueError("Invalid model ID")
     except (ClientError, TimeoutError, ValueError, KeyError, TypeError, AttributeError) as exc:
         if cloud:
-            if getattr(exc, "status", None) in (400, 401, 403):
+            status = getattr(exc, "status", None)
+            if status in (401, 403):
                 raise ModelError(f"{cloud.label} denied access. Check {cloud.key_env} and its permissions.") from None
+            if status == 400:
+                hint = f" Check {cloud.key_env}." if provider == "gemini" else ""
+                raise ModelError(f"{cloud.label} rejected the model list request (HTTP 400).{hint}") from None
             raise ModelError(f"Could not load {cloud.label} models. Check your connection and try again.") from None
         raise ModelError(f"No OpenAI-compatible server answers at {url}. Check the base URL, or start the server.") from None
 

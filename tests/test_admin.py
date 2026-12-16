@@ -395,6 +395,38 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
                 os.environ[cloud.key_env] = key
                 self.assertEqual((await self.api("GET", path))[1], {"models": expected})
 
+    async def test_repeated_model_cursor_stops_without_caching_partial_results(self):
+        requests = []
+
+        async def models(request):
+            requests.append(request.query.get("after_id"))
+            if len(requests) <= 2:
+                return web.json_response({"data": [{"id": "a"}], "has_more": True, "last_id": "a"})
+            return web.json_response({"data": [{"id": "b"}], "has_more": False})
+
+        server = web.Application()
+        server.router.add_get("/v1/models", models)
+        async with TestServer(server) as upstream:
+            cloud = llm.CLOUD["anthropic"]._replace(url=str(upstream.make_url("")).rstrip("/"))
+            with mock.patch.dict(llm.CLOUD, anthropic=cloud), mock.patch.dict(os.environ, ANTHROPIC_API_KEY="key"):
+                path = "/admin/api/models?provider=anthropic"
+                self.assertEqual((await self.api("GET", path))[1]["models"], [])
+                self.assertEqual(requests, [None, "a"])
+                self.assertEqual((await self.api("GET", path))[1], {"models": ["b"]})
+
+    async def test_bad_model_list_request_is_not_reported_as_denied_access(self):
+        async def models(request):
+            return web.json_response({"error": "private upstream details"}, status=400)
+
+        server = web.Application()
+        server.router.add_get("/v1/models", models)
+        async with TestServer(server) as upstream:
+            url = str(upstream.make_url("")).rstrip("/")
+            with self.assertRaisesRegex(llm.ModelError, "HTTP 400") as error:
+                await llm._fetch_models("anthropic", url, "key")
+            self.assertNotIn("denied access", str(error.exception))
+            self.assertNotIn("private upstream details", str(error.exception))
+
     async def test_empty_local_list_is_retryable_and_success_expires(self):
         ids = []
 
@@ -463,13 +495,17 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
     async def test_models(self):
         self.enterContext(mock.patch.dict(os.environ, {"LLM_API_KEY": "local-key", "OPENAI_API_KEY": "cloud-key"}))
 
+        async def redirect(request):
+            raise web.HTTPTemporaryRedirect("/v1/models/")
+
         async def models(request):
             self.assertEqual(request.headers["Authorization"], "Bearer local-key")
             return web.json_response({"object": "list", "data": [
                 {"id": "qwen/qwen3.6-35b-a3b", "object": "model"}, {"id": "plain-llm", "object": "model"}]})
 
         server = web.Application()
-        server.router.add_get("/v1/models", models)
+        server.router.add_get("/v1/models", redirect)
+        server.router.add_get("/v1/models/", models)
         upstream = TestServer(server)
         await upstream.start_server()
         self.addAsyncCleanup(upstream.close)

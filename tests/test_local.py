@@ -615,6 +615,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.headers["x-goog-api-key"], "gemini-key")
             body = await request.json()
             self.assertIn("speak", [f["name"] for tool in body["tools"] for f in tool["functionDeclarations"]])
+            self.assertIn("Hello from Claude!", json.dumps(body["contents"]))
             part = {"functionCall": {"name": "speak", "args": {"text": "Hello from Gemini!"}}}
             event = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}]}
             return web.Response(text=f"data: {json.dumps(event)}\n\n", content_type="text/event-stream")
@@ -625,17 +626,24 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         upstream = TestServer(server)
         await upstream.start_server()
         self.addAsyncCleanup(upstream.close)
-        for provider, model, key in [("anthropic", "claude-sonnet-4-6", "claude-key"),
-                                     ("gemini", "gemini-2.5-flash", "gemini-key")]:
+
+        async def check_reply(provider, model, key):
             cloud = llm.CLOUD[provider]._replace(url=str(upstream.make_url("")).rstrip("/"))
             os.environ[cloud.key_env] = key
+            self.speech.spoken.clear()
             with mock.patch.dict(llm.CLOUD, {provider: cloud}), self.saved(provider=provider, **{f"{provider}_model": model}):
                 async with asyncio.timeout(15):
                     device, _ = await self.connect([])
                     await self.say(device, "Hi.")
                     await self.reply(device)
                     await device.close()
-                self.assertEqual(self.speech.spoken[-1], (f"Hello from {cloud.label}!", "english"))
+                self.assertEqual(self.speech.spoken, [(f"Hello from {cloud.label}!", "english")])
+
+        await check_reply("anthropic", "claude-sonnet-4-6", "claude-key")
+        await check_reply("gemini", "gemini-2.5-flash", "gemini-key")
+        # The robot uses the same Gemini API as the picker even on a Mac configured for Vertex AI.
+        with mock.patch.dict(os.environ, GOOGLE_GENAI_USE_VERTEXAI="true", GOOGLE_GENAI_API_VERSION="v1"):
+            await check_reply("gemini", "gemini-2.5-flash", "gemini-key")
 
     async def test_saved_model_applies_from_the_next_conversation(self):
         async with asyncio.timeout(10):
@@ -826,6 +834,8 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(split("上海今天18°C。"), ["上海今天18摄氏度。"])
 
     def test_kokoro_voice(self):
+        self.enterContext(mock.patch.multiple(settings.speech.voices, english="af_bella", mandarin="zf_xiaobei",
+                                              spanish="ef_dora"))
         self.assertEqual(kokoro_voice("Hello", "english"), "af_bella")
         self.assertEqual(kokoro_voice("你好", "english"), "zf_xiaobei")
         self.assertEqual(kokoro_voice("OK", "chinese"), "af_bella")

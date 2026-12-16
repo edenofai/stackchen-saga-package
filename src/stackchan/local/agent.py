@@ -1,7 +1,9 @@
 """The LangChain agent, with a running summary and the latest photo."""
 
+import asyncio
 import contextlib
 import itertools
+from importlib import import_module
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware, hook_config
@@ -20,19 +22,21 @@ ANSWERED_TOOLS = frozenset({"search_web", "take_photo"})
 async def chat_model(config):
     """Open one model client per session and close its connections on this event loop."""
     url, key = llm.endpoint(config.provider, config.base_url)
+    # Cold provider imports can stall audio on other sessions for hundreds of milliseconds.
     if config.provider == "anthropic":
+        claude = await asyncio.to_thread(import_module, "langchain_anthropic")
         from anthropic import AsyncAnthropic
-        from langchain_anthropic import ChatAnthropic
 
         async with AsyncAnthropic(base_url=url, api_key=key) as client:
-            yield ChatAnthropic(model=config.model, async_client=client)
+            yield claude.ChatAnthropic(model=config.model, async_client=client)
         return
 
     if config.provider == "gemini":
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        chat = ChatGoogleGenerativeAI(model=config.model, api_key=key, base_url=url, vertexai=False,
-                                      use_interactions_api=False)
+        gemini = await asyncio.to_thread(import_module, "langchain_google_genai")
+        # A bare ID lets the Google SDK prepend a Vertex publisher path from the environment.
+        model = "models/" + config.model.removeprefix("models/")
+        chat = gemini.ChatGoogleGenerativeAI(model=model, api_key=key, base_url=url, vertexai=False,
+                                             api_version=llm.GEMINI_API_VERSION, use_interactions_api=False)
         async with contextlib.aclosing(chat):
             yield chat
         return
