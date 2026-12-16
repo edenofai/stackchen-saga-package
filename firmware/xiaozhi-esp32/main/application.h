@@ -140,7 +140,9 @@ private:
     std::unique_ptr<Protocol> protocol_;
     stackchan::bridge::Pairing pairing_;
     stackchan::bridge::Route bridge_route_;
-    bool finding_bridge_ = false;
+    uint32_t bridge_lookup_id_ = 0;
+    int64_t bridge_retry_at_us_ = 0;
+    std::function<void()> retry_bridge_;
     EventGroupHandle_t event_group_ = nullptr;
     esp_timer_handle_t clock_timer_handle_ = nullptr;
     DeviceStateMachine state_machine_;
@@ -180,9 +182,8 @@ private:
     void HandleActivationDoneEvent();
     void HandleWakeWordDetectedEvent();
     bool OpenAudioChannelForWake();
-    void PrepareBridge(std::function<void()> resume);
-    void FinishBridgeLookup(stackchan::bridge::Route route, std::function<void()> resume);
-    void ContinueOpenAudioChannel(ListeningMode mode);
+    void PrepareBridge(std::function<void()> resume, int retry = 0);
+    void FinishBridgeLookup(stackchan::bridge::Route route, std::function<void()> resume, int retry);
     void BeginWakeWordInvoke(const std::string& wake_word);
     void ContinueWakeWordInvoke(const std::string& wake_word);
     void StartListeningAudio();

@@ -19,7 +19,10 @@ using stackchan::lipsync::Visemes;
 
 WebsocketProtocol::WebsocketProtocol() { event_group_handle_ = xEventGroupCreate(); }
 
-WebsocketProtocol::~WebsocketProtocol() { vEventGroupDelete(event_group_handle_); }
+WebsocketProtocol::~WebsocketProtocol() {
+    websocket_.reset();
+    vEventGroupDelete(event_group_handle_);
+}
 
 bool WebsocketProtocol::Start() {
     // Only connect to server when audio channel is needed
@@ -102,6 +105,10 @@ bool WebsocketProtocol::OpenAudioChannel() {
         ESP_LOGE(TAG, "Failed to create websocket");
         return false;
     }
+    opening_paired_channel_ = discovered;
+    constexpr auto hello_events =
+        WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT | WEBSOCKET_PROTOCOL_DISCONNECTED_EVENT;
+    xEventGroupClearBits(event_group_handle_, hello_events);
 
     if (!token.empty()) {
         // If token not has a space, add "Bearer " prefix
@@ -173,6 +180,11 @@ bool WebsocketProtocol::OpenAudioChannel() {
     websocket_->OnDisconnected([this]() {
         ESP_LOGI(TAG, "Websocket disconnected");
         Visemes().SetEnabled(false);
+        // A failed handshake is not the end of a conversation. Let the wake retry it.
+        if (opening_paired_channel_) {
+            xEventGroupSetBits(event_group_handle_, WEBSOCKET_PROTOCOL_DISCONNECTED_EVENT);
+            return;
+        }
         if (on_audio_channel_closed_ != nullptr) {
             on_audio_channel_closed_();
         }
@@ -192,8 +204,9 @@ bool WebsocketProtocol::OpenAudioChannel() {
         }
         ESP_LOGE(TAG, "Failed to connect to websocket server (retries used: %d/%d): %s", retry,
                  kRetries, connected.error().ToString().c_str());
-        // A discovered ticket is single-use. The next wake obtains a fresh route and ticket.
-        if (discovered || retry == kRetries) {
+        // Only manual connections can retry here. Paired attempts need a new ticket.
+        if (discovered) return false;
+        if (retry == kRetries) {
             SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
             return false;
         }
@@ -210,19 +223,21 @@ bool WebsocketProtocol::OpenAudioChannel() {
 
     // Send hello message to describe the client
     auto message = GetHelloMessage();
-    if (!SendText(message)) {
+    // SendText reports a terminal error. During pairing the application still owns retries.
+    if (discovered ? !websocket_->Send(message) : !SendText(message)) {
         return false;
     }
 
     // Wait for server hello
     EventBits_t bits =
-        xEventGroupWaitBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT, pdTRUE,
-                            pdFALSE, pdMS_TO_TICKS(10000));
+        xEventGroupWaitBits(event_group_handle_, hello_events, pdTRUE, pdFALSE, pdMS_TO_TICKS(10000));
     if (!(bits & WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT)) {
         ESP_LOGE(TAG, "Failed to receive server hello");
-        SetError(Lang::Strings::SERVER_TIMEOUT);
+        if (!discovered) SetError(Lang::Strings::SERVER_TIMEOUT);
         return false;
     }
+    opening_paired_channel_ = false;
+    if (discovered && !websocket_->IsConnected()) return false;
 
     if (on_audio_channel_opened_ != nullptr) {
         on_audio_channel_opened_();

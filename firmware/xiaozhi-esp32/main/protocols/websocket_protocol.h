@@ -4,11 +4,13 @@
 
 #include "protocol.h"
 
+#include <atomic>
 #include <web_socket.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
 
 #define WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT (1 << 0)
+#define WEBSOCKET_PROTOCOL_DISCONNECTED_EVENT (1 << 1)
 
 class WebsocketProtocol : public Protocol {
 public:
@@ -24,6 +26,7 @@ public:
 private:
     EventGroupHandle_t event_group_handle_;
     std::unique_ptr<WebSocket> websocket_;
+    std::atomic_bool opening_paired_channel_{false};
     int version_ = 1;
 
     void ParseServerHello(const cJSON* root);

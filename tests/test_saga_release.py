@@ -31,7 +31,7 @@ class SagaReleaseTest(unittest.TestCase):
     def test_wake_word_reaches_the_bridge_in_place_of_the_chime(self):
         app = (XIAOZHI / "application.cc").read_text()
         invoke = app.split("void Application::ContinueWakeWordInvoke(", 1)[1].split("\n}", 1)[0]
-        self.assertIn("if (!OpenAudioChannelForWake())", invoke)
+        self.assertIn("PrepareBridge([this, wake_word]() { ContinueWakeWordInvoke(wake_word); });", app)
         self.assertNotIn('display->SetChatMessage("system", wake_word.c_str());', invoke)
         compiled = invoke.split("#else", 1)[1].split("#endif", 1)[0]  # Saga builds without SEND_WAKE_WORD_DATA
         self.assertIn("protocol_->SendWakeWordDetected(wake_word);", compiled)
@@ -45,8 +45,7 @@ class SagaReleaseTest(unittest.TestCase):
         self.assertNotIn("SetIdleModifiers(false)", neutral)
         self.assertIn('avatar.setSpeech("Zzz…")', display.split("else if (sleepy)", 1)[1])
         app = (XIAOZHI / "application.cc").read_text()
-        tap = app.split("void Application::ContinueOpenAudioChannel(", 1)[1].split("\n}", 1)[0]
-        self.assertIn("OpenAudioChannelForWake()", tap)
+        self.assertIn("PrepareBridge([this, mode]() { SetListeningMode(mode); });", app)
         opening = app.split("bool Application::OpenAudioChannelForWake()", 1)[1].split("\n}", 1)[0]
         before, after = opening.split("if (!protocol_->OpenAudioChannel())", 1)
         self.assertIn('display->SetEmotion("tired");', before)
@@ -66,12 +65,29 @@ class SagaReleaseTest(unittest.TestCase):
         self.assertIn("websocket_->Connect(", retry)
         # Only the failure after the last retry raises the error; earlier ones show the notice and wait.
         self.assertEqual(opening.count("SetError(Lang::Strings::SERVER_NOT_CONNECTED"), 1)
-        last = retry.index("if (discovered || retry == kRetries) {")
+        last = retry.index("if (retry == kRetries) {")
+        self.assertLess(retry.index("if (discovered) return false;"), last)
         self.assertLess(last, retry.index("SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);"))
         self.assertLess(retry.index("return false;"), retry.index("Lang::Strings::BRIDGE_RETRY"))
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(delay_sec * 1000));", retry)
         strings = json.loads((XIAOZHI / "assets/locales/en-US/language.json").read_text())["strings"]
         self.assertEqual(strings["BRIDGE_RETRY"].count("%d"), 3)  # retry, retries, seconds
+
+    def test_paired_wake_retries_the_whole_lookup_and_handshake(self):
+        app = (XIAOZHI / "application.cc").read_text()
+        lookup = app.split("void Application::PrepareBridge(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("stackchan::bridge::Resolve(job->key, job->cached)", lookup)
+        finish = app.split("void Application::FinishBridgeLookup(", 1)[1].split("\n}", 1)[0]
+        attempt, backoff = finish.split("if (retry < retries)", 1)
+        self.assertIn("if (!route.address.empty() || !pairing_.required)", attempt)
+        self.assertIn("if (OpenAudioChannelForWake())", attempt)
+        self.assertIn("protocol_->CloseAudioChannel();", attempt)
+        self.assertNotIn("MAIN_EVENT_ERROR", attempt)
+        self.assertIn("kBridgeRetryDelaysSec[retry]", backoff)
+        self.assertIn("Lang::Strings::BRIDGE_RETRY", backoff)
+        self.assertLess(backoff.index("PrepareBridge(std::move(resume), retry + 1)"),
+                        backoff.index("MAIN_EVENT_ERROR"))
+        self.assertNotIn("vTaskDelay", lookup + finish)
 
     def test_boot_without_the_gateway_uses_the_saved_bridge_settings(self):
         app = (XIAOZHI / "application.cc").read_text()

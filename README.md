@@ -42,7 +42,7 @@ Saga v0.2 builds on the first release. The current source also includes Adam’s
 
 - **Reworked amber expressions.** Thinking glances up, Tired’s lids droop and recover, and Neutral glances to either side. A blink marks most changes of expression.
 - **Sleep and wake.** Adam’s eyes close as soon as he enters standby. His face rises and falls gently, and he makes small head turns now and then. The “Zzz…” bubble appears only in power saving. On wake, the Tired face shows six dots (`......`) while the bridge connects.
-- **Bridge discovery.** The current firmware finds a paired Mac with Bonjour and checks its address on wake. Manual connections retry after 5, 10, and 30 seconds.
+- **Bridge discovery.** Adam finds a paired Mac with Bonjour and verifies it on wake. Both paired and manual connections retry after 5, 10, and 30 seconds.
 - **Robot-local time.** The firmware shares the robot’s time zone so the bridge can be hosted anywhere.
 
 To build and install Saga on your StackChan, follow the [firmware build guide](firmware/README.md).
