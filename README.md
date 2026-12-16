@@ -170,3 +170,18 @@ python3 tools/generate_saga_patch.py --check
 ```
 
 After changing the settings models in `src/stackchan/settings.py`, regenerate `settings.schema.json` with `uv run --locked python -m stackchan.settings`.
+
+### Benchmark the camera with microphone audio
+
+The optional test build records JPEGs without the shutter sound, head pause or LCD preview. It leaves Adam’s face on screen. The normal photo tool is unchanged.
+
+1. For a fresh [firmware build](firmware/README.md), add `CONFIG_STACKCHAN_CAMERA_BENCHMARK=y` to `firmware/sdkconfig.defaults.local`. For an existing build, enable **StackChan Server → Enable the local AI.AGENT camera benchmark** in `idf.py menuconfig`. Build, verify and install that test image. The benchmark is off by default.
+2. Stop the regular bridge so the recorder can use its port. Run the following from the project root, then tap **AI.AGENT** on the paired robot when the recorder says it’s ready. The first authenticated robot to connect supplies the camera and microphone. Only record with everyone’s consent.
+
+   ```sh
+   uv run --no-sync --env-file .env python tools/record_stackchan.py --seconds 10 --fps 2
+   ```
+
+3. Check the MP4 and JSON in `recordings/`. At 2 fps, look for 20 frames in 10 seconds, gaps close to 0.5 s and about 10 seconds of mic audio. Repeat with `--fps 0` to measure throughput without a pacing delay. Restart the regular bridge when done.
+
+The recorder uses a dedicated command and upload route, independent of the conversation’s **Take photo** setting. It runs locally without speech or language models. The MP4 holds each image until the next device timestamp. Its 25 fps playback rate includes repeats. Audio alignment is approximate because the bridge estimates mic timing from arriving packets. The JSON counts received JPEGs and reports microphone coverage before silence padding.

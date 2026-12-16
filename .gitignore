@@ -9,6 +9,7 @@ __pycache__/
 !.env.example
 .device-backup/
 /.device-backups/
+/recordings/
 bridge-pairings.json
 .bridge-pairings.json.*
 

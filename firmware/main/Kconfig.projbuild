@@ -1,5 +1,12 @@
 menu "StackChan Server"
 
+config STACKCHAN_CAMERA_BENCHMARK
+    bool "Enable the local AI.AGENT camera benchmark"
+    default n
+    help
+        Test images only. Allow a listening session with the benchmark bridge
+        to request a bounded sequence of JPEG frames without shutter or preview.
+
 config STACKCHAN_SERVER_URL
     string "StackChan server base URL"
     default "http://47.113.125.164:12800"

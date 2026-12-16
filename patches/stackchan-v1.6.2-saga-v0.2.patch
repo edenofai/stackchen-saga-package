@@ -154,10 +154,23 @@ index d118f7eb6d3b92470835f63d9b8e11e00223feea..0b869c20f27169d306a61fff3cf1f3c4
  target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>)
  
 diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
-index c19aa66358fa37d8b234522c9a4592792b4e1b42..3d73fb379db382777434ed9ba6adef6e84808b02 100644
+index c19aa66358fa37d8b234522c9a4592792b4e1b42..a0cab65871d65a1acf605b2a99029e192be6a70f 100644
 --- a/firmware/main/Kconfig.projbuild
 +++ b/firmware/main/Kconfig.projbuild
-@@ -764,6 +764,14 @@ config USE_AUDIO_PROCESSOR
+@@ -1,5 +1,12 @@
+ menu "StackChan Server"
+ 
++config STACKCHAN_CAMERA_BENCHMARK
++    bool "Enable the local AI.AGENT camera benchmark"
++    default n
++    help
++        Test images only. Allow a listening session with the benchmark bridge
++        to request a bounded sequence of JPEG frames without shutter or preview.
++
+ config STACKCHAN_SERVER_URL
+     string "StackChan server base URL"
+     default "http://47.113.125.164:12800"
+@@ -764,6 +771,14 @@ config USE_AUDIO_PROCESSOR
          is not enabled because this project does not provide an NSNet model.
          Requires ESP32-S3, ESP32-P4, or ESP32-S31 with PSRAM.
  
@@ -442,10 +455,10 @@ index e4ab07ae3fbb50d02f8a5becf50e51b52273d992..52a29a3430fa0193d62daa5a9785f096
  {
      auto& board      = Board::GetInstance();
 diff --git a/firmware/main/hal/board/stackchan_camera.cc b/firmware/main/hal/board/stackchan_camera.cc
-index 4cd349735553c11a2404de45cfe7faaf3903a367..7dd84b26dcd4724813a0c583c28cc5a1a9ce0a28 100644
+index 4cd349735553c11a2404de45cfe7faaf3903a367..8ecbf64d03b872ffcc0a22878845f991e36730b5 100644
 --- a/firmware/main/hal/board/stackchan_camera.cc
 +++ b/firmware/main/hal/board/stackchan_camera.cc
-@@ -1,11 +1,33 @@
+@@ -1,14 +1,132 @@
  #include "stackchan_camera.h"
  #include "assets/assets.h"
  #include "hal_bridge.h"
@@ -481,6 +494,137 @@ index 4cd349735553c11a2404de45cfe7faaf3903a367..7dd84b26dcd4724813a0c583c28cc5a1
  }
  
  bool StackChanCamera::StreamCaptures()
+ {
+     return CaptureFrame(false, 0);
+ }
++
++#ifdef CONFIG_STACKCHAN_CAMERA_BENCHMARK
++#include <application.h>
++#include <esp_http_client.h>
++#include <esp_timer.h>
++
++namespace {
++struct Benchmark {
++    StackChanCamera* camera;
++    std::string url;
++    std::string token;
++    int seconds;
++    int fps;
++    int64_t start;
++};
++}  // namespace
++
++void StackChanCamera::SetExplainUrl(const std::string& url, const std::string& token)
++{
++    EspVideo::SetExplainUrl(url, token);
++    std::lock_guard lock(benchmark_mutex_);
++    // Only the dedicated recorder advertises this route. A normal session disarms the test.
++    benchmark_url_ = url.find("/xiaozhi/benchmark/") != std::string::npos ? url : "";
++    benchmark_token_ = token;
++}
++
++bool StackChanCamera::StartBenchmark(int seconds, int fps)
++{
++    std::lock_guard lock(benchmark_mutex_);
++    if (benchmark_running_ || benchmark_url_.empty() || benchmark_token_.empty() ||
++        Application::GetInstance().GetDeviceState() != kDeviceStateListening)
++        return false;
++
++    auto* job = new Benchmark{this, benchmark_url_, benchmark_token_, seconds, fps, esp_timer_get_time()};
++    auto worker = [](void* arg) {
++        auto* job = static_cast<Benchmark*>(arg);
++        auto* camera = job->camera;
++        esp_http_client_config_t config{};
++        config.url = job->url.c_str();
++        config.method = HTTP_METHOD_POST;
++        config.timeout_ms = 2000;
++        config.disable_auto_redirect = true;
++        auto http = esp_http_client_init(&config);
++        if (http) {
++            esp_http_client_set_header(http, "Authorization", ("Bearer " + job->token).c_str());
++            esp_http_client_set_header(http, "Content-Type", "image/jpeg");
++            const int64_t deadline = job->start + job->seconds * 1000000LL;
++            const int64_t interval = job->fps ? 1000000 / job->fps : 0;
++            int64_t next = job->start;
++            while (Application::GetInstance().GetDeviceState() == kDeviceStateListening) {
++                const auto now = esp_timer_get_time();
++                if (now >= deadline || next >= deadline) break;
++                if (now < next) {
++                    vTaskDelay(1);
++                    continue;
++                }
++                {
++                    std::lock_guard guard(camera->benchmark_mutex_);
++                    if (camera->benchmark_token_ != job->token) break;
++                }
++                if (interval) next += ((now - next) / interval + 1) * interval;
++                auto frame = camera->TryLockFrame();
++                // DVP has one queued buffer. Return it before waiting for a fresh exposure.
++                if (!frame.owns_lock() || !camera->CaptureFrame(false, 1)) break;
++                const auto captured = esp_timer_get_time();
++                if (captured >= deadline) break;
++                uint8_t* data = nullptr;
++                size_t size = 0;
++                auto& raw = camera->frame_;
++                bool ok = image_to_jpeg(raw.data, raw.len, raw.width, raw.height, raw.format, 50, &data, &size);
++                frame.unlock();
++                std::unique_ptr<uint8_t, decltype(&std::free)> jpeg(data, &std::free);
++                if (!ok || !data || !size) break;
++                auto stamp = std::to_string(captured - job->start);
++                if (esp_http_client_set_header(http, "X-Frame-Us", stamp.c_str()) != ESP_OK ||
++                    esp_http_client_set_post_field(http, reinterpret_cast<char*>(data), size) != ESP_OK ||
++                    esp_http_client_perform(http) != ESP_OK || esp_http_client_get_status_code(http) != 204)
++                    break;
++            }
++            esp_http_client_cleanup(http);
++        }
++        {
++            std::lock_guard guard(camera->benchmark_mutex_);
++            camera->benchmark_running_ = false;
++        }
++        delete job;
++        vTaskDelete(nullptr);
++    };
++    if (xTaskCreate(worker, "camera_test", 8192, job, 1, nullptr) != pdPASS) {
++        delete job;
++        return false;
++    }
++    benchmark_running_ = true;
++    return true;
++}
++#endif
+diff --git a/firmware/main/hal/board/stackchan_camera.h b/firmware/main/hal/board/stackchan_camera.h
+index 8dba5d354158adf7a338f2c9234c6c697495aee9..db09ab30a4fe202307befcd330c67a77fce1775a 100644
+--- a/firmware/main/hal/board/stackchan_camera.h
++++ b/firmware/main/hal/board/stackchan_camera.h
+@@ -2,7 +2,7 @@
+ #include "esp_video.h"
+ 
+ // EspVideo owns capture, format handling, preview, JPEG and HTTP upload.
+-// StackChan adds only its shutter sound and the existing LAN video interface.
++// StackChan adds shutter behavior and streaming without an LCD preview.
+ class StackChanCamera : public EspVideo {
+ public:
+     using EspVideo::EspVideo;
+@@ -10,6 +10,18 @@ public:
+     bool Capture() override;
+     bool StreamCaptures();
+ 
++#ifdef CONFIG_STACKCHAN_CAMERA_BENCHMARK
++    void SetExplainUrl(const std::string& url, const std::string& token) override;
++    bool StartBenchmark(int seconds, int fps);
++
++private:
++    std::mutex benchmark_mutex_;
++    std::string benchmark_url_, benchmark_token_;
++    bool benchmark_running_ = false;
++
++public:
++#endif
++
+     auto TryLockFrame()
+     {
+         return std::unique_lock<std::recursive_mutex>(capture_mutex_, std::try_to_lock);
 diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
 index b43b89394ba55cb527c3da0db63e277f58ae2aa1..fa671730cb6e9a04f27785c393a1b49ca51487cf 100644
 --- a/firmware/main/hal/board/stackchan_display.cc
@@ -841,18 +985,41 @@ index 3ca8a143910f2dfc8aa9b7cfddc59f5d3e6413e5..485c4a8114ae3b44f366935cd751f541
      motion.setAutoTorqueReleaseEnabled(true);
  
 diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
-index 0d738517145291bc5dee83a17a5e3bfac6f355e6..07537600a8a81f182e58d6eebb59ae78502f0a73 100644
+index 0d738517145291bc5dee83a17a5e3bfac6f355e6..e40b4db1ec23ddaa65acc2bd5a571b0bfc033f6f 100644
 --- a/firmware/main/hal/hal_mcp.cpp
 +++ b/firmware/main/hal/hal_mcp.cpp
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,10 @@
  #include <mcp_server.h>
  #include <stackchan/stackchan.h>
  #include <apps/common/common.h>
 +#include <climits>
++#ifdef CONFIG_STACKCHAN_CAMERA_BENCHMARK
++#include "board/hal_bridge.h"
++#endif
  
  using namespace stackchan;
  
-@@ -69,6 +70,31 @@ void Hal::xiaozhi_mcp_init()
+@@ -20,6 +24,19 @@ void Hal::xiaozhi_mcp_init()
+     // https://github.com/78/xiaozhi-esp32/blob/main/docs/mcp-usage.md
+     auto& mcp_server = McpServer::GetInstance();
+ 
++#ifdef CONFIG_STACKCHAN_CAMERA_BENCHMARK
++    mcp_server.AddUserOnlyTool(
++        "self.camera.benchmark", "Start a timed camera benchmark on a test bridge.",
++        PropertyList({Property("seconds", kPropertyTypeInteger, 1, 60),
++                      Property("fps", kPropertyTypeInteger, 0, 20)}),
++        [](const PropertyList& properties) -> ToolResult {
++            auto* camera = hal_bridge::board_get_camera();
++            if (!camera || !camera->StartBenchmark(properties["seconds"].value<int>(), properties["fps"].value<int>()))
++                return std::unexpected("Camera benchmark unavailable or already running");
++            return true;
++        });
++#endif
++
+     // System Prompt：
+     // You can control the robot's head. Use get_yaw and get_pitch to sense current position. Use set_yaw for horizontal
+     // movement and set_pitch for vertical movement. All angles are in degrees.
+@@ -69,6 +86,31 @@ void Hal::xiaozhi_mcp_init()
                             return true;
                         });
  

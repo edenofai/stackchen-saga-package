@@ -13,12 +13,14 @@ from .discovery import Discovery
 from .status import Robots, announce
 
 
-def make_app(token, backend, admin=None):
+def make_app(token, backend, admin=None, *, pairings_file=None):
     """backend provides async start(), stop(), session(device), describe(), and
     battery_speech(facts, level). admin adds /admin."""
     cameras = {}
     robots = Robots()
-    discovery = Discovery(token, admin.settings_file.file.with_name("bridge-pairings.json") if admin else None)
+    if admin:
+        pairings_file = admin.settings_file.file.with_name("bridge-pairings.json")
+    discovery = Discovery(token, pairings_file)
     active = {}
     sockets = {}  # socket -> pairing, including robots still sending their hello
     reminders = {}  # robot -> (number, band, line to retire, line) of its last battery reminder

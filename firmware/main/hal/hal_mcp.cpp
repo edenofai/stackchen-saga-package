@@ -9,6 +9,9 @@
 #include <stackchan/stackchan.h>
 #include <apps/common/common.h>
 #include <climits>
+#ifdef CONFIG_STACKCHAN_CAMERA_BENCHMARK
+#include "board/hal_bridge.h"
+#endif
 
 using namespace stackchan;
 
@@ -20,6 +23,19 @@ void Hal::xiaozhi_mcp_init()
 
     // https://github.com/78/xiaozhi-esp32/blob/main/docs/mcp-usage.md
     auto& mcp_server = McpServer::GetInstance();
+
+#ifdef CONFIG_STACKCHAN_CAMERA_BENCHMARK
+    mcp_server.AddUserOnlyTool(
+        "self.camera.benchmark", "Start a timed camera benchmark on a test bridge.",
+        PropertyList({Property("seconds", kPropertyTypeInteger, 1, 60),
+                      Property("fps", kPropertyTypeInteger, 0, 20)}),
+        [](const PropertyList& properties) -> ToolResult {
+            auto* camera = hal_bridge::board_get_camera();
+            if (!camera || !camera->StartBenchmark(properties["seconds"].value<int>(), properties["fps"].value<int>()))
+                return std::unexpected("Camera benchmark unavailable or already running");
+            return true;
+        });
+#endif
 
     // System Prompt：
     // You can control the robot's head. Use get_yaw and get_pitch to sense current position. Use set_yaw for horizontal
