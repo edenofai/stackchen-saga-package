@@ -28,19 +28,19 @@
         },
         "openai_model": {
           "default": "",
-          "description": "OpenAI receives conversation context and any photos the agent takes. Choose a model with tool calling and vision for photos.",
+          "description": "Choose a model with tool calling and vision for photos.",
           "title": "Model",
           "type": "string"
         },
         "anthropic_model": {
           "default": "",
-          "description": "Anthropic receives conversation context and any photos the agent takes. Choose a model with tool calling and vision for photos.",
+          "description": "Choose a model with tool calling and vision for photos.",
           "title": "Model",
           "type": "string"
         },
         "gemini_model": {
           "default": "",
-          "description": "Google receives conversation context and any photos the agent takes. Choose a model with tool calling and vision for photos.",
+          "description": "Choose a model with tool calling and vision for photos.",
           "title": "Model",
           "type": "string"
         },

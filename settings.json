@@ -5,10 +5,10 @@
     "port": 12800
   },
   "llm": {
-    "provider": "local",
+    "provider": "openai",
     "base_url": "http://127.0.0.1:1200/v1",
     "local_model": "Qwen4-35B-A3B-Uncensored-oQ4e-mtp",
-    "openai_model": "",
+    "openai_model": "gpt-6-luna",
     "anthropic_model": "",
     "gemini_model": "",
     "reasoning": "low"
@@ -18,8 +18,8 @@
     "tts": "mlx-community/Kokoro-82M-bf16",
     "fish_voice": "",
     "voices": {
-      "english": "af_bella",
-      "mandarin": "zf_xiaobei",
+      "english": "am_michael",
+      "mandarin": "zm_yunjian",
       "spanish": "ef_dora",
       "french": "ff_siwis",
       "italian": "if_sara",

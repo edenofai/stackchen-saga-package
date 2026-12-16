@@ -4,7 +4,7 @@
 
 **StackChan Saga** brings "Adam" to the M5Stack StackChan running 1.6.2. The package includes custom firmware, a local AI bridge for **AI.AGENT**, and a web admin console.
 
-The bridge runs speech recognition, speech synthesis, speaker recognition, and SQLite memory locally. Choose ChatGPT, Claude, Gemini, or a local model server such as LM Studio, Ollama, or oMLX for the conversation.
+Choose [ChatGPT, Claude, Gemini, or a local model](#supported-language-models) for conversation. Speech recognition, speech synthesis, speaker recognition, and SQLite memory run on your Mac.
 
 [Meet Adam](#the-stackchan-saga) · [Power up](#chapter-1-power-up) · [Start the bridge](#chapter-2-start-the-bridge) · [Connect the robot](#chapter-3-make-contact) · [Try a scene](#chapter-4-try-a-scene) · [Tune Adam](#chapter-5-tune-adam) · [For contributors](#for-contributors)
 
@@ -16,7 +16,7 @@ The firmware handles Adam’s face and movements. The bridge on your computer ha
 
 ### The bridge
 
-- **Local on Apple Silicon.** Runs Qwen3-ASR with Kokoro or Fish Audio S2 Pro for speech synthesis. The same LangChain agent works with local models, ChatGPT, Claude, and Gemini.
+- **Local speech on Apple Silicon.** Qwen3-ASR transcribes your voice. Kokoro or Fish Audio S2 Pro speaks Adam’s replies.
 - **Speaker recognition and people memory.** The bridge uses ECAPA-TDNN voiceprints to help Adam recognize who’s speaking and recall the notes you keep about them. He records samples through the robot’s microphone, and the bridge saves only the voiceprints.
 - **Persistent conversation memory.** The bridge saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
 - **Robot behavior and optional tools.** Adam can show emotions and go to sleep by default. He can also turn his head and gesture when the firmware supports it. You can enable or disable camera photos and live web search independently.
@@ -76,16 +76,25 @@ uv run --no-sync --env-file .env stackchan
 
 The first start downloads missing speech weights to `models/` and warms them up before the [admin console](http://127.0.0.1:12800/admin) is available. Later starts reuse the weights; rerun the sync command above when dependencies change. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16) · [Fish Audio S2 Pro weights](https://huggingface.co/mlx-community/fish-audio-s2-pro-8bit) · [ECAPA-TDNN voice weights](https://huggingface.co/aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX)
 
-Open **Settings → Language model** in the [console](#chapter-5-tune-adam). Choose a provider and a model that supports tool calling. For camera questions, choose one that also accepts images.
+#### Supported language models
 
-- **Local** is the default. Start a model server (LM Studio, Ollama, or oMLX), enter its **Base URL** (for example, `http://127.0.0.1:11434/v1` for Ollama), and select a model. If the server requires a key, set `LLM_API_KEY` in `.env`. Set **Reasoning** to **not supported** if the server rejects `reasoning_effort`. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
-- **ChatGPT** uses `OPENAI_API_KEY` for [OpenAI models](https://developers.openai.com/api/reference/resources/models/methods/list/).
-- **Claude** uses `ANTHROPIC_API_KEY` for [Anthropic models](https://platform.claude.com/docs/en/api/models/list).
-- **Gemini** uses `GEMINI_API_KEY` for [Google models](https://ai.google.dev/api/models).
+| Provider | Model source | API key in `.env` |
+| --- | --- | --- |
+| **Local** (default) | [LM Studio](https://lmstudio.ai/docs/developer/core/server), Ollama, oMLX, or another OpenAI-compatible server | `LLM_API_KEY` if required |
+| **ChatGPT** | [OpenAI](https://developers.openai.com/api/reference/resources/models/methods/list/) | `OPENAI_API_KEY` |
+| **Claude** | [Anthropic](https://platform.claude.com/docs/en/api/models/list) | `ANTHROPIC_API_KEY` |
+| **Gemini** | [Google](https://ai.google.dev/api/models) | `GEMINI_API_KEY` |
 
-For cloud providers, add the corresponding key to `.env` and restart the bridge. The console loads available models from the provider. The selected provider receives conversation history, prompts including people’s notes, tool results, and any photos the agent takes. Microphone audio stays on the bridge.
+1. Start your local server or add your cloud API key to `.env`. Restart the bridge after editing `.env`.
+2. In the [console](#chapter-5-tune-adam), open **Settings → Language Model** and choose a provider. For **Local**, enter the **Base URL** (e.g. `http://127.0.0.1:11434/v1` for Ollama).
+3. Choose a model with **tool calling** and, for camera questions, **vision**. Click **Save settings** to use it in the next conversation.
 
-Save to apply the choice from the next conversation. Each provider remembers its last model.
+The console loads available models automatically and remembers your last choice for each provider. If your local server rejects `reasoning_effort`, set **Reasoning** to **not supported**.
+
+> [!NOTE]
+> Cloud providers receive conversation history, prompts including people’s notes, tool results, and any photos Adam takes. Microphone audio stays on your Mac.
+
+#### Web search
 
 Under **Settings → Tools → Web search**, enable search and choose DuckDuckGo or Tavily. DuckDuckGo works without a key. Tavily requires `TAVILY_API_KEY` in `.env`.
 

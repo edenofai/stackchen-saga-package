@@ -36,11 +36,16 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         self.device.tools = set()
         tools = Toolbox(self.device).langchain_tools()
         self.assertEqual([tool.name for tool in tools], ["express", "sleep", "speak", "stay_quiet"])
-        self.assertEqual(set(tools[0].args), {"emotion"})
+        expression = tools[0]
+        self.assertEqual(set(expression.args), {"emotion"})
+        self.assertNotIn("head movement", tool_schema(expression)["description"])
+        self.assertEqual(await expression.ainvoke({}), {"error": "No action provided. Please specify 'emotion'."})
         with self.assertRaisesRegex(ValidationError, "gesture"):
-            await tools[0].ainvoke({"emotion": "happy", "gesture": "nod"})
+            await expression.ainvoke({"emotion": "happy", "gesture": "nod"})
         self.device.call_tool.assert_not_awaited()
         self.device.send.assert_not_awaited()
+        self.assertEqual((await expression.ainvoke({"emotion": "happy"}))["sent"], "happy")
+        self.device.send.assert_awaited_once_with("llm", emotion="happy")
 
     async def test_expression_actions_and_lookup_bookkeeping(self):
         toolbox = Toolbox(self.device)

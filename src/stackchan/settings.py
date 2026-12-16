@@ -63,10 +63,9 @@ class Server(Section):
                       description="HTTP and WebSocket port. The robot's OTA URL must use the same one.")
 
 
-def cloud_model(company):
+def cloud_model():
     return Field("", title="Model", validate_default=True,
-                 description=f"{company} receives conversation context and any photos the agent takes. "
-                             "Choose a model with tool calling and vision for photos.")
+                 description="Choose a model with tool calling and vision for photos.")
 
 
 class LanguageModel(Section):
@@ -76,9 +75,9 @@ class LanguageModel(Section):
                                       "http://127.0.0.1:11434/v1 for Ollama. If the server needs a key, "
                                       "set LLM_API_KEY in .env.")
     local_model: str = Field("", title="Model", validate_default=True)
-    openai_model: str = cloud_model("OpenAI")
-    anthropic_model: str = cloud_model("Anthropic")
-    gemini_model: str = cloud_model("Google")
+    openai_model: str = cloud_model()
+    anthropic_model: str = cloud_model()
+    gemini_model: str = cloud_model()
     reasoning: Literal["not supported", "none", "low", "medium", "high"] = Field(
         "low", title="Reasoning",
         description="How much the model thinks before it replies. Higher levels think longer. Choose not supported "

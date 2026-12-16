@@ -28,20 +28,21 @@ def make_express(ctx: ToolContext, *, device_tools: Collection[str]) -> BaseTool
     fields = {
         "emotion": (Literal[EMOTIONS], Field(default_factory=lambda: None, description="Face to display.")),
     }
+    description = "Use this to express your emotion on your face."
+    missing_action = "No action provided. Please specify 'emotion'."
     if gestures:
         guidance = " ".join(GESTURE_GUIDANCE[name] for name in gestures)
         fields["gesture"] = (Literal[gestures], Field(default_factory=lambda: None, description=guidance))
+        description = ("Use this to express your emotion on your face, start a head movement, or do both. "
+                       "Provide at least one action.")
+        missing_action = "No action provided. Please specify at least one of 'emotion' or 'gesture'."
 
     args = create_model("ExpressArgs", __base__=ToolArgs, **fields)
 
-    @tool("express", args_schema=args)
+    @tool("express", args_schema=args, description=description)
     async def express(emotion: str | None = None, gesture: str | None = None) -> dict:
-        """
-        Use this to express your emotion on your face, start a head movement, or do both.
-        Provide at least one action.
-        """
         if emotion is None and gesture is None:
-            return {"error": "No action provided. Please specify at least one of 'emotion' or 'gesture'."}
+            return {"error": missing_action}
 
         face_result = {}
 

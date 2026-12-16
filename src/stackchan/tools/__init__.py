@@ -1,4 +1,4 @@
-"""LangChain tools for the agent, configured via settings.tools."""
+"""Built-in and optional LangChain tools for the agent."""
 
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any
@@ -32,10 +32,10 @@ ALL_DEVICE_TOOLS: frozenset[str] = frozenset(
 ).union(NATIVE_GESTURES.values())
 
 
-def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str], enabled: Tools) -> bool:
+def _is_active(entry: ToolEntry, *, search_available: bool, device_tools: Collection[str], enabled: Tools) -> bool:
     if entry.setting is not None and not getattr(enabled, entry.setting):
         return False
-    if entry.needs_search and not search:
+    if entry.needs_search and not search_available:
         return False
     if entry.device_tool is not None and entry.device_tool not in device_tools:
         return False
@@ -43,13 +43,13 @@ def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str],
 
 
 def _build_tools(
-    ctx: ToolContext, *, search: bool, device_tools: Collection[str], enabled: Tools,
+    ctx: ToolContext, *, search_available: bool, device_tools: Collection[str], enabled: Tools,
 ) -> list[BaseTool]:
     tools = [make_express(ctx, device_tools=device_tools)]
     tools.extend(
         entry.factory(ctx)
         for entry in REGISTRY
-        if _is_active(entry, search=search, device_tools=device_tools, enabled=enabled)
+        if _is_active(entry, search_available=search_available, device_tools=device_tools, enabled=enabled)
     )
     tools.extend((speak, stay_quiet))  # turn-taking is always available
     return tools
@@ -59,7 +59,7 @@ def tool_specs(*, device_tools: Collection[str], enabled: Tools) -> list[dict]:
     """OpenAI function schemas for the tools a robot reporting device_tools would be offered, without a session."""
     # Factories only read ctx when their tool is invoked, so schema export needs no live device.
     no_ctx: Any = None
-    tools = _build_tools(no_ctx, search=enabled.search_web, device_tools=device_tools, enabled=enabled)
+    tools = _build_tools(no_ctx, search_available=True, device_tools=device_tools, enabled=enabled)
     return [tool_schema(t) for t in tools]
 
 
@@ -76,8 +76,9 @@ class Toolbox(ToolContext):
         self.enabled = enabled or Tools()
 
     def langchain_tools(self) -> list[BaseTool]:
-        """Active LangChain tools for this session: enabled in settings and supported by the connected robot."""
-        return _build_tools(self, search=self.search is not None, device_tools=self.device.tools, enabled=self.enabled)
+        """Bind session tools according to settings and firmware capabilities."""
+        return _build_tools(self, search_available=self.search is not None,
+                            device_tools=self.device.tools, enabled=self.enabled)
 
 
 __all__ = [
