@@ -105,12 +105,6 @@
           "title": "Speech synthesis (TTS)",
           "type": "string"
         },
-        "show_speech_bubble": {
-          "default": false,
-          "description": "Display sentences on the screen as Stackchan speaks.",
-          "title": "Show speech bubble",
-          "type": "boolean"
-        },
         "fish_voice": {
           "default": "",
           "description": "Reference clip in models/voices/ (<name>.wav + <name>.txt) for Fish Audio S2. Leave blank for the default voice.",
@@ -121,6 +115,12 @@
           "$ref": "#/$defs/Voices",
           "description": "Choose a voice for each language.",
           "title": "Voice by language"
+        },
+        "show_speech_bubble": {
+          "default": false,
+          "description": "Display sentences on the screen as Stackchan speaks.",
+          "title": "Show speech bubble",
+          "type": "boolean"
         }
       },
       "required": [

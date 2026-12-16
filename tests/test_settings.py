@@ -52,7 +52,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(config.validate(data).speech.fish_voice, "")
         data["speech"]["fish_voice"] = " sample "
         self.assertEqual(config.validate(data).speech.fish_voice, "sample")
-        for bad in ("../escape", "dir/voice", "..", "."):
+        for bad in ("../escape", "dir/voice", "..", ".", "bad\0name"):
             data["speech"]["fish_voice"] = bad
             with self.assertRaisesRegex(Invalid, "speech.fish_voice"):
                 config.validate(data)
@@ -65,6 +65,12 @@ class SettingsTest(unittest.TestCase):
         (folder / "alpha.txt").write_text("hi", encoding="utf-8")
         (folder / "orphan.wav").write_bytes(b"")
         (folder / "notes.txt").write_text("hi", encoding="utf-8")
+        (folder / "directory.wav").mkdir()
+        (folder / "directory.txt").touch()
+        (folder / "recording.wav").touch()
+        (folder / "recording.txt").mkdir()
+        (folder / " padded.wav").touch()
+        (folder / " padded.txt").touch()
         self.assertEqual(list_voices(folder), ["alpha", "zeta"])
 
     def test_older_file_drops_retired_backend_on_save(self):

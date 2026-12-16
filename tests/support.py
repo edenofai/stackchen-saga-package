@@ -26,6 +26,8 @@ class Backend:
         self.models = llm.ModelCatalog()
         self.waiting = asyncio.Event()  # set while voice_sample() waits
         self.heard = None
+        self.previews = []
+        self.preview_pcm = bytes(FRAME_BYTES)
 
     async def start(self):
         pass
@@ -58,6 +60,10 @@ class Backend:
     def stop_listening(self):
         if self.heard is not None and not self.heard.done():
             self.heard.set_result(None)
+
+    async def preview_voice(self, tts, voice, language="english"):
+        self.previews.append((tts, voice, language))
+        return self.preview_pcm
 
 
 def unstamped(text):

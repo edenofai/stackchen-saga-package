@@ -1,9 +1,11 @@
 import asyncio
+import io
 import json
 import logging
 import os
 import re
 import unittest
+import wave
 from unittest import mock
 from urllib.parse import urlencode
 
@@ -12,9 +14,10 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from stackchan import llm
 from stackchan.admin import Admin
+from stackchan.audio import RATE
 from stackchan.device import Device
 from stackchan.server import make_app
-from stackchan.settings import SettingsFile, settings
+from stackchan.settings import FISH_MODEL, TTS_MODELS, SettingsFile, settings
 from stackchan.status import INFO, STATUS, Log, Robots, announce, row
 from stackchan.tools import HEAD
 from support import Backend, copy_settings, make_people, make_prompts
@@ -26,7 +29,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.settings_file = copy_settings(self)
         self.log = Log()
         self.running = settings.model_copy(deep=True)  # a save updates it, so each test gets its own
-        self.client = TestClient(TestServer(make_app("robot-secret", Backend(), Admin(
+        self.backend = Backend()
+        self.client = TestClient(TestServer(make_app("robot-secret", self.backend, Admin(
             self.prompts, make_people(self), SettingsFile(self.settings_file), log=self.log, running=self.running))))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
@@ -62,6 +66,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
                              ("PUT", "/admin/api/prompts/personality"),
                              ("GET", "/admin/api/preview"), ("GET", "/admin/api/settings"),
                              ("PUT", "/admin/api/settings"), ("GET", "/admin/api/models"),
+                             ("POST", "/admin/api/speech/test"),
                              ("GET", "/admin/api/memory/people"), ("POST", "/admin/api/memory/people"),
                              ("PUT", "/admin/api/memory/people/1"), ("DELETE", "/admin/api/memory/people/1"),
                              ("POST", "/admin/api/memory/people/1/voice"),
@@ -202,8 +207,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         path = "/admin/api/settings"
         _, body, tag = await self.api("GET", path)
         self.assertEqual(body["fish_voices"], ["sample"])
-        self.assertEqual(body["schema"]["$defs"]["Speech"]["properties"]["tts"]["examples"],
-                         ["mlx-community/Kokoro-82M-bf16", "mlx-community/fish-audio-s2-pro-8bit"])
+        options = body["schema"]["$defs"]["Speech"]["properties"]["tts"]["examples"]
+        self.assertEqual(options, ["mlx-community/Kokoro-82M-bf16", "mlx-community/fish-audio-s2-pro-8bit"])
         # Changing fish_voice applies live without a restart; switching the TTS model waits for a restart.
         body["data"]["speech"]["fish_voice"] = "sample"
         self.assertEqual((await self.api("PUT", path, {"data": body["data"]}, tag))[0], 200)
@@ -211,12 +216,62 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         _, body, tag = await self.api("GET", path)
         self.assertFalse(body["restart_needed"])
 
-        body["data"]["speech"]["tts"] = "mlx-community/fish-audio-s2-pro-8bit"
+        other = next(model for model in options if model != self.running.speech.tts)
+        body["data"]["speech"]["tts"] = other
         self.assertEqual((await self.api("PUT", path, {"data": body["data"]}, tag))[0], 200)
         _, body, _ = await self.api("GET", path)
-        self.assertEqual(body["data"]["speech"]["tts"], "mlx-community/fish-audio-s2-pro-8bit")
+        self.assertEqual(body["data"]["speech"]["tts"], other)
         self.assertEqual(self.running.speech.tts, settings.speech.tts)
         self.assertTrue(body["restart_needed"])
+
+    async def test_voice_preview_endpoint(self):
+        voices = self.settings_file.parent / "models/voices"
+        voices.mkdir(parents=True)
+        (voices / "sample.wav").write_bytes(b"")
+        (voices / "sample.txt").write_text("hello", encoding="utf-8")
+        headers = {"Authorization": "Bearer robot-secret"}
+
+        # Kokoro preview returns 24 kHz mono 16-bit WAV audio.
+        resp = await self.client.post("/admin/api/speech/test", headers=headers,
+                                      json={"tts": TTS_MODELS[0], "voice": "zf_xiaobei", "language": "mandarin"})
+        self.assertEqual((resp.status, resp.content_type), (200, "audio/wav"))
+        with wave.open(io.BytesIO(await resp.read()), "rb") as clip:
+            self.assertEqual((clip.getnchannels(), clip.getsampwidth(), clip.getframerate()), (1, 2, RATE))
+        self.assertEqual(self.backend.previews[-1], (TTS_MODELS[0], "zf_xiaobei", "mandarin"))
+
+        # Fish Audio preview works for both the default voice and a reference voice.
+        for voice in ("", "sample"):
+            resp = await self.client.post("/admin/api/speech/test", headers=headers,
+                                          json={"tts": FISH_MODEL, "voice": voice})
+            self.assertEqual((resp.status, resp.content_type), (200, "audio/wav"))
+            self.assertEqual(self.backend.previews[-1], (FISH_MODEL, voice, "english"))
+
+        # Reject invalid models, voices, languages, paths, and missing reference clips.
+        for bad in ({"tts": "unknown/model", "voice": "af_bella"},
+                    {"tts": TTS_MODELS[0], "voice": "af_bella", "language": "french"},
+                    {"tts": TTS_MODELS[0], "voice": "not_a_voice", "language": "english"},
+                    {"tts": TTS_MODELS[0], "voice": "af_bella", "language": "klingon"},
+                    {"tts": FISH_MODEL, "voice": "../escape"},
+                    {"tts": FISH_MODEL, "voice": "missing"}):
+            status, _, _ = await self.api("POST", "/admin/api/speech/test", bad)
+            self.assertEqual(status, 400, bad)
+
+        # Overlapping preview requests get 409 instead of piling up on the MLX worker.
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_preview(tts, voice, language="english"):
+            started.set()
+            await release.wait()
+            return self.backend.preview_pcm
+
+        with mock.patch.object(self.backend, "preview_voice", side_effect=slow_preview):
+            first = asyncio.create_task(self.client.post(
+                "/admin/api/speech/test", headers=headers, json={"tts": FISH_MODEL, "voice": ""}))
+            await started.wait()
+            status, _, _ = await self.api("POST", "/admin/api/speech/test", {"tts": FISH_MODEL, "voice": ""})
+            self.assertEqual(status, 409)
+            release.set()
+            self.assertEqual((await first).status, 200)
 
     async def test_tools_setting_updates_preview_without_restart(self):
         path = "/admin/api/settings"

@@ -1,6 +1,7 @@
 """The /admin page: edit prompts, settings and the people StackChan knows in a browser. Its API takes the robot's
 token as a bearer token."""
 
+import logging
 import os
 import time
 from pathlib import Path
@@ -8,8 +9,10 @@ from pathlib import Path
 from aiohttp import web
 
 from .. import llm
+from ..audio import wav_bytes
 from ..prompts import REGISTRY, with_people
-from ..settings import Conflict, Invalid, PATHS, SettingsFile, list_voices, schema, settings, validate
+from ..settings import (CODES, FISH_MODEL, PATHS, TTS_MODELS, Conflict, Invalid, SettingsFile, kokoro, list_voices,
+                        schema, settings, validate)
 from ..status import Log, row
 from ..tools import ALL_DEVICE_TOOLS, tool_specs
 from .http import json_body, problem
@@ -33,6 +36,7 @@ class Admin:
         self.running = running or settings
         self.log = log or Log()  # main() also hands it every log record
         self.started = time.time()
+        self._testing = False
 
     def register(self, app, authorized, backend, robots):
         """authorized(request) is the bridge's check that a request carries its token."""
@@ -56,6 +60,7 @@ class Admin:
         app.router.add_get("/admin/api/settings", authorize(self.read_settings))
         app.router.add_put("/admin/api/settings", authorize(self.save_settings))
         app.router.add_get("/admin/api/models", authorize(self.models))
+        app.router.add_post("/admin/api/speech/test", authorize(self.test_speech))
         Memory(self.people).register(app, authorize, backend)
 
     async def page(self, request):
@@ -145,6 +150,41 @@ class Admin:
         except llm.ModelError as exc:
             return web.json_response({"models": [], "error": str(exc)})
         return web.json_response({"models": listed})
+
+    async def test_speech(self, request):
+        """Generate a short WAV sample for the draft TTS model and voice."""
+        body = await json_body(request)
+        tts, voice = body.get("tts"), body.get("voice")
+        language = body.get("language", "english")
+        if not isinstance(tts, str) or (tts not in TTS_MODELS and tts != self.running.speech.tts):
+            return problem(400, "Choose a supported speech synthesis model.")
+        if not isinstance(voice, str):
+            return problem(400, "Choose a voice to test.")
+        if tts == FISH_MODEL or tts.rsplit("/", 1)[-1].lower().startswith(("fish-", "fish_")):
+            voice = voice.strip()
+            if voice and (Path(voice).name != voice or voice in (".", "..") or "\0" in voice):
+                return problem(400, "Use a voice name from models/voices/, not a path.")
+            if voice and voice not in list_voices(self.settings_file.file.parent / PATHS["voices"]):
+                return problem(400, f"Missing reference files for “{voice}” in models/voices/.")
+            language = "english"
+        else:
+            if not isinstance(language, str) or language not in CODES:
+                return problem(400, "Choose a supported language.")
+            if voice not in kokoro(language):
+                return problem(400, f"{voice} is not a valid {language} voice.")
+        if self._testing:
+            return problem(409, "Wait for the current voice test to finish.")
+        self._testing = True
+        try:
+            pcm = await self.backend.preview_voice(tts, voice, language)
+        except Exception:
+            logging.exception("Could not generate a voice sample")
+            return problem(500, "Could not generate a voice sample. Check the bridge log.")
+        finally:
+            self._testing = False
+        if not pcm:
+            return problem(500, "Could not generate a voice sample. Check the bridge log.")
+        return web.Response(body=wav_bytes(pcm), content_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 def saved(save, request):

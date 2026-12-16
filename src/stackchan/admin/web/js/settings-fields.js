@@ -16,7 +16,6 @@ function choices(key, node, value, ctx) {
       return { value: option, label: disabled ? `${name} (requires TAVILY_API_KEY in .env)` : name, disabled };
     });
   } else if (key === "speech.fish_voice") {
-    value = value ?? "";
     options = [{ value: "", label: "Default (no reference clip)" },
                ...ctx.fishVoices.map((name) => ({ value: name, label: name }))];
   } else if (node.enum || node.examples) {
@@ -130,6 +129,7 @@ function renderField(path, node, value, ctx, layout = "rows") {
   const id = `f-${path.join("-")}`;
   const key = path.join(".");
   const title = node.title || path.at(-1);
+  if (key === "speech.fish_voice") value ??= "";
   const options = choices(key, node, value, ctx);
   let control, note;
 
@@ -140,15 +140,11 @@ function renderField(path, node, value, ctx, layout = "rows") {
     if (key === "tools.search_provider" && value === "tavily" && !ctx.tavilyAvailable) {
       note = h("p", { class: "help warn" }, "TAVILY_API_KEY is missing. Using DuckDuckGo until you add it.");
     } else if (key === "speech.fish_voice" && value && !ctx.fishVoices.includes(value)) {
-      note = h("p", { class: "help warn" }, `models/voices/${value}.wav and ${value}.txt were not found. Using the default voice until you add them.`);
+      note = h("p", { class: "help warn" }, `Missing reference for “${value}”. Using the default voice until both files are available.`);
     }
     control = h("select", { id, onchange: (event) => {
       ctx.setValue(path, event.target.value);
-      if (note) {
-        note.hidden = key === "speech.fish_voice"
-          ? !event.target.value || ctx.fishVoices.includes(event.target.value)
-          : event.target.value !== "tavily";
-      }
+      if (note) note.hidden = event.target.value !== value;
     } }, options.map((option) => h("option", { value: option.value, selected: option.value === value,
                                                disabled: option.disabled }, option.label)));
   } else if (node.type === "integer") {
@@ -161,12 +157,19 @@ function renderField(path, node, value, ctx, layout = "rows") {
                            onchange: key === "llm.base_url" ? ctx.relist : null });
   }
 
+  let test = null;
+  if (key === "speech.fish_voice" || key.startsWith("speech.voices.")) {
+    const label = key === "speech.fish_voice" ? "Test voice" : `Test ${title} voice`;
+    test = h("button", { type: "button", class: "btn voice-test", title: label,
+                         onclick: () => ctx.testVoice(key, test) }, "Test");
+  }
+  const input = test ? h("div", { class: "control-row" }, control, test) : control;
   const message = h("p", { class: "error", hidden: true });
   const box = h("div", { class: `field${layout === "compact" ? " field--compact" : ""}` },
     h("div", { class: "field-text" },
       h("label", { for: id }, title),
       node.description ? h("p", { class: "help" }, node.description) : null),
-    h("div", { class: "field-control" }, control, note, message));
-  ctx.register(key, { box, message, control, note });
+    h("div", { class: "field-control" }, input, note, message));
+  ctx.register(key, { box, message, control, note, test });
   return box;
 }

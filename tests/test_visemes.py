@@ -1,5 +1,6 @@
 import json
 import struct
+import sys
 import unittest
 import wave
 from types import SimpleNamespace
@@ -8,10 +9,10 @@ from unittest import mock
 import numpy as np
 import opuslib_next as opus
 
-from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES
+from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES, wav_bytes
 from stackchan.device import Device
-from stackchan.local.speech import FISH_GAIN, FISH_PARAMS, Speech, resample
-from stackchan.settings import settings
+from stackchan.local.speech import FISH_GAIN, PREVIEW_TEXT, Speech, local_model
+from stackchan.settings import FISH_MODEL, TTS_MODELS, settings
 from stackchan.visemes import (AFTER, AH, BEFORE, CLOSED, EARLY, EE, GLIDES, NARROW, OO, REST, SCHWA, SLOT, SOUNDS,
                                UNIT, frame, runs)
 from support import ROOT, temp_folder
@@ -111,79 +112,191 @@ class SynthesisTest(unittest.TestCase):
                                 (REST, SLOT), (SCHWA, SLOT),
                                 (EE, UNIT), (REST, 2 * UNIT)])
 
-    def test_fish_synthesis_resamples_caches_reference_and_tracks_loudness(self):
-        voices = temp_folder(self) / "voices"
-        voices.mkdir()
-        with wave.open(str(voices / "sample.wav"), "wb") as out:
+    def test_fish_download_resumes_if_either_set_of_weights_is_missing(self):
+        root = temp_folder(self)
+        folder = root / FISH_MODEL.split("/")[-1]
+        folder.mkdir()
+        for name in ("config.json", "tokenizer.json", "tokenizer_config.json", "codec.safetensors", "model.safetensors"):
+            (folder / name).touch()
+        with mock.patch("huggingface_hub.snapshot_download") as download:
+            self.assertEqual(local_model(FISH_MODEL, root), folder)
+            download.assert_not_called()
+            for name in ("codec.safetensors", "model.safetensors", "tokenizer.json"):
+                with self.subTest(name=name):
+                    (folder / name).unlink()
+                    local_model(FISH_MODEL, root)
+                    download.assert_called_once()
+                    download.reset_mock()
+                    (folder / name).touch()
+
+
+class FakeFish:
+    model_type = "fish_speech"
+    sample_rate = 44100
+
+    def __init__(self):
+        self.prepared = []
+        self.prompts = []
+        self.texts = []
+
+    def _prepare_reference_prompt(self, ref_audio, ref_text):
+        if ref_audio is None:
+            return [], []
+        self.prepared.append((len(ref_audio), ref_text))
+        return [ref_text], [np.array([[1, 2]], dtype=np.int32)]
+
+    def generate(self, text, max_tokens, ref_audio=None, ref_text=None):
+        self.texts.append(text)
+        self.prompts.append(self._prepare_reference_prompt(ref_audio, ref_text))
+        raw = np.concatenate([np.zeros(4410, dtype=np.float32), np.full(4410, 0.25, dtype=np.float32)])
+        yield SimpleNamespace(audio=raw, sample_rate=self.sample_rate)
+
+
+class FishSynthesisTest(unittest.TestCase):
+    def setUp(self):
+        self.speech = Speech(temp_folder(self))
+        self.addCleanup(self.speech.pool.shutdown)
+        self.fish = self.speech.tts = FakeFish()
+        core = SimpleNamespace(array=np.asarray, eval=mock.Mock(), clear_cache=mock.Mock())
+        # Restoring all of sys.modules would unload native SciPy modules imported during synthesis.
+        for name, module in (("mlx", SimpleNamespace(core=core)), ("mlx.core", core)):
+            if name in sys.modules:
+                self.addCleanup(sys.modules.__setitem__, name, sys.modules[name])
+            else:
+                self.addCleanup(sys.modules.pop, name)
+            sys.modules[name] = module
+        self.enterContext(mock.patch.object(settings.speech, "fish_voice", "sample"))
+        self.speech.voices.mkdir()
+        self.wav = self.speech.voices / "sample.wav"
+        self.txt = self.speech.voices / "sample.txt"
+        with wave.open(str(self.wav), "wb") as out:
             out.setnchannels(2)
             out.setsampwidth(2)
             out.setframerate(16000)
             out.writeframes(np.zeros(1600 * 2, dtype="<i2").tobytes())
-        (voices / "sample.txt").write_text("Reference transcript.\n", encoding="utf-8")
+        self.txt.write_text("Reference transcript.\n", encoding="utf-8")
 
-        raw = np.concatenate([np.zeros(4410, dtype=np.float32), np.full(4410, 0.25, dtype=np.float32)])
-        prepared, calls = [], []
+    def test_default_voice_resamples_and_tracks_loudness(self):
+        settings.speech.fish_voice = ""
+        pcm, cues = self.speech._synthesize("Hello.", "english")
+        samples = np.frombuffer(pcm, "<i2")
+        self.assertEqual(len(samples), RATE // 5)
+        self.assertEqual(samples[RATE // 20], 0)
+        self.assertAlmostEqual(samples[3 * RATE // 20] / 32767, np.tanh(0.25 * FISH_GAIN), places=3)
+        self.assertEqual(sum(length for _, length in cues), len(samples))
+        self.assertIn(REST, [pose for pose, _ in cues])
+        self.assertIn(SCHWA, [pose for pose, _ in cues])
+        self.assertEqual(self.speech._synthesize("Hello.", "english", mouth_cues=False), (pcm, []))
+        self.assertEqual(self.fish.prepared, [])
 
-        class FakeFish:
-            sample_rate = 44100
+    def test_reuses_reference_until_transcript_changes(self):
+        self.speech._synthesize("First line.", "english")
+        self.speech._synthesize("Second line.", "english")
+        self.assertEqual(self.fish.prepared, [(4410, "Reference transcript.")])
+        self.assertEqual(self.fish.prompts[-1][0], ["Reference transcript."])
+        self.txt.write_text("Updated.", encoding="utf-8")
+        self.speech._synthesize("Third line.", "english")
+        self.assertEqual(self.fish.prompts[-1][0], ["Updated."])
 
-            def _prepare_reference_prompt(self, ref_audio, ref_text):
-                if ref_audio is None:
-                    return [], []
-                prepared.append((len(ref_audio), ref_text))
-                return [ref_text], [np.array([[1, 2]], dtype=np.int32)]
+    def test_unusable_reference_keeps_speaking_with_default_voice(self):
+        self.speech._synthesize("Before.", "english")
+        self.assertEqual(self.fish.prompts[-1][0], ["Reference transcript."])
+        for file, bad in ((self.txt, b"\xff"), (self.wav, b"bad audio"), (self.wav, None)):
+            with self.subTest(file=file.name, data=bad), self.assertLogs(level="WARNING"):
+                if bad is None:
+                    file.unlink()
+                else:
+                    file.write_bytes(bad)
+                pcm, _ = self.speech._synthesize("Fallback.", "english")
+                self.assertTrue(pcm)
+                self.assertEqual(self.fish.prompts[-1], ([], []))
+            self.txt.write_text("Restored.", encoding="utf-8")
 
-            def generate(self, **kwargs):
-                calls.append(kwargs)
-                prompts = self._prepare_reference_prompt(kwargs.get("ref_audio"), kwargs.get("ref_text"))
-                calls[-1]["resolved_prompts"] = prompts
-                yield SimpleNamespace(audio=raw, sample_rate=44100)
+    def test_error_restores_reference_hook(self):
+        original = self.fish._prepare_reference_prompt
+        with (mock.patch.object(self.fish, "generate", side_effect=RuntimeError("boom")),
+              self.assertLogs(level="ERROR")):
+            self.assertEqual(self.speech._synthesize("Broken.", "english"), (b"", []))
+        self.assertEqual(self.fish._prepare_reference_prompt, original)
 
-        speech = Speech(ROOT, voices)
-        self.addCleanup(speech.pool.shutdown)
-        speech.tts = FakeFish()
-        speech._cloning = True
-        mlx_core = SimpleNamespace(
-            float32=np.float32,
-            array=lambda x: np.asarray(x, dtype=np.float32),
-            zeros=lambda shape, dtype=np.float32: np.zeros(shape, dtype=dtype),
-            eval=mock.Mock(),
-            clear_cache=mock.Mock(),
-        )
-        mlx = SimpleNamespace(core=mlx_core)
-        expected = np.tanh(resample(raw, 44100, RATE) * FISH_GAIN)
+    def test_preview_keeps_only_one_tts_model_loaded(self):
+        kokoro_repo = TTS_MODELS[0]
+        core = sys.modules["mlx.core"]
+        spoken_kokoro = []
 
-        with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx_core}):
-            with mock.patch.object(settings.speech, "fish_voice", ""):
-                pcm, cues = speech._synthesize("Hello.", "english")
-                self.assertEqual(pcm, (expected * 32767).astype("<i2").tobytes())
-                self.assertEqual(sum(length for _, length in cues), len(expected))
-                self.assertIn(REST, [pose for pose, _ in cues])
-                self.assertIn(SCHWA, [pose for pose, _ in cues])
-                self.assertEqual(speech._synthesize("Hello.", "english", mouth_cues=False), (pcm, []))
-                self.assertEqual({k: calls[0][k] for k in FISH_PARAMS}, FISH_PARAMS)
-                self.assertNotIn("ref_audio", calls[0])
-                self.assertEqual(prepared, [])
+        class FakeKokoro:
+            vocab = VOCAB
 
-            with mock.patch.object(settings.speech, "fish_voice", "sample"):
-                speech._synthesize("First line.", "english")
-                speech._synthesize("Second line.", "english")
-                self.assertEqual(len(prepared), 1)
-                self.assertEqual(prepared[0], (4410, "Reference transcript."))
-                self.assertEqual(calls[-1]["resolved_prompts"][0], ["Reference transcript."])
-                mlx_core.eval.assert_called_once()
+            def __init__(self):
+                self._pipelines = {"a": object()}
 
-            with mock.patch.object(settings.speech, "fish_voice", "missing"), self.assertLogs(level="WARNING"):
-                pcm_fallback, _ = speech._synthesize("Fallback.", "english")
-                self.assertEqual(pcm_fallback, pcm)
-                self.assertNotIn("ref_audio", calls[-1])
+            def _get_pipeline(self, code):
+                def run(text, voice):
+                    spoken_kokoro.append((code, text, voice))
+                    return [SimpleNamespace(audio=np.full((1, 480), 0.2, dtype=np.float32))]
+                return run
 
-            orig_prepare = speech.tts._prepare_reference_prompt
-            with (mock.patch.object(settings.speech, "fish_voice", "sample"),
-                  mock.patch.object(speech.tts, "generate", side_effect=RuntimeError("boom")),
-                  self.assertLogs(level="ERROR")):
-                self.assertEqual(speech._synthesize("Broken.", "english"), (b"", []))
-            self.assertEqual(speech.tts._prepare_reference_prompt, orig_prepare)
+        initial_kokoro = FakeKokoro()
+        reloaded_kokoro = FakeKokoro()
+        loaded_fish = FakeFish()
+        self.speech.tts = initial_kokoro
+        self.speech.tts_model = kokoro_repo
+
+        load_events = []
+
+        def fake_load(path):
+            # Previous model and its caches must already be released before loading the next one.
+            self.assertIsNone(self.speech.tts)
+            self.assertIsNone(self.speech._reference)
+            self.assertGreater(core.clear_cache.call_count, 0)
+            load_events.append(path)
+            return loaded_fish if "fish" in path else reloaded_kokoro
+
+        tts_mod = SimpleNamespace(load=fake_load)
+        mlx_audio = SimpleNamespace(tts=tts_mod)
+        for name, mod in (("mlx_audio.tts", tts_mod),):
+            if name in sys.modules:
+                self.addCleanup(sys.modules.__setitem__, name, sys.modules[name])
+            else:
+                self.addCleanup(sys.modules.pop, name)
+            sys.modules[name] = mod
+
+        with (mock.patch("stackchan.local.speech.local_model", side_effect=lambda repo, root: root / repo.split("/")[-1]),
+              mock.patch.object(settings.speech, "tts", kokoro_repo),
+              mock.patch.object(settings.speech, "fish_voice", "sample")):
+            # Swap Kokoro -> Fish for preview with reference clip.
+            pcm = self.speech._preview(FISH_MODEL, "sample", "english")
+            self.assertTrue(pcm)
+            self.assertEqual(initial_kokoro._pipelines, {})
+            self.assertIs(self.speech.tts, loaded_fish)
+            self.assertEqual(self.speech.tts_model, FISH_MODEL)
+            self.assertEqual(loaded_fish.texts[-1], PREVIEW_TEXT["english"])
+            self.assertEqual(loaded_fish.prompts[-1][0], ["Reference transcript."])
+
+            # Previewing default Fish voice reuses loaded Fish without reloading or changing settings.
+            pcm_default = self.speech._preview(FISH_MODEL, "", "english")
+            self.assertTrue(pcm_default)
+            self.assertEqual(len(load_events), 1)
+            self.assertEqual(loaded_fish.prompts[-1], ([], []))
+            self.assertEqual(settings.speech.fish_voice, "sample")
+
+            # Swap Fish -> Kokoro for Mandarin preview.
+            pcm_zh = self.speech._preview(kokoro_repo, "zf_xiaobei", "mandarin")
+            self.assertTrue(pcm_zh)
+            self.assertEqual(len(load_events), 2)
+            self.assertIs(self.speech.tts, reloaded_kokoro)
+            self.assertEqual(spoken_kokoro[-1], ("z", PREVIEW_TEXT["mandarin"], "zf_xiaobei"))
+
+            # If a preview left Fish loaded, normal synthesize swaps back to settings.speech.tts.
+            self.speech._preview(FISH_MODEL, "", "english")
+            self.assertIs(self.speech.tts, loaded_fish)
+            self.speech._synthesize("Back to Kokoro.", "english", mouth_cues=False)
+            self.assertIs(self.speech.tts, reloaded_kokoro)
+            self.assertEqual(self.speech.tts_model, kokoro_repo)
+
+            # wav_bytes wraps mono 16-bit PCM cleanly for browser playback.
+            raw_wav = wav_bytes(pcm_zh)
+            self.assertTrue(raw_wav.startswith(b"RIFF"))
 
 
 class FrameTest(unittest.TestCase):

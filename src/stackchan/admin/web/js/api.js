@@ -10,13 +10,13 @@ export const setToken = (value) => { token = value; };
 // handler runs when the bridge turns the token down, before the request throws SignedOut.
 export const onRefused = (handler) => { refused = handler; };
 
-export async function api(path, { method = "GET", body, etag } = {}) {
+async function send(path, { method = "GET", body, etag } = {}) {
   const headers = { Authorization: `Bearer ${token}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (etag) headers["If-Match"] = etag;
   let response;
   try {
-    response = await fetch(path, { method, headers, body: JSON.stringify(body) });
+    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch {
     throw new Error("The bridge isn't reachable. Is it still running?");
   }
@@ -24,8 +24,22 @@ export async function api(path, { method = "GET", body, etag } = {}) {
     refused();
     throw new SignedOut();
   }
+  return response;
+}
+
+export async function api(path, options = {}) {
+  const response = await send(path, options);
   const data = await response.json().catch(() => ({}));
   return { status: response.status, ok: response.ok, data, etag: response.headers.get("ETag") };
+}
+
+export async function postBlob(path, body) {
+  const response = await send(path, { method: "POST", body });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `HTTP ${response.status}`);
+  }
+  return response.blob();
 }
 
 export async function get(path) {

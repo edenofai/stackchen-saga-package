@@ -23,7 +23,8 @@ PATHS = {"prompts": "prompts", "models": "models", "voices": "models/voices", "m
 
 # What the console's dropdowns offer, also listed as examples in settings.schema.json so editors suggest them.
 ASR_MODELS = ["mlx-community/Qwen3-ASR-0.6B-8bit", "mlx-community/Qwen3-ASR-1.7B-8bit"]
-TTS_MODELS = ["mlx-community/Kokoro-82M-bf16", "mlx-community/fish-audio-s2-pro-8bit"]
+FISH_MODEL = "mlx-community/fish-audio-s2-pro-8bit"
+TTS_MODELS = ["mlx-community/Kokoro-82M-bf16", FISH_MODEL]
 # Kokoro's voices for the languages below. A voice's first letter is its language code: af_bella, zf_xiaobei.
 KOKORO_VOICES = """
     af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky
@@ -40,8 +41,9 @@ def kokoro(language):
 
 def list_voices(folder):
     """Named Fish Audio reference clips in models/voices/ that have both <name>.wav and <name>.txt."""
-    folder = Path(folder)
-    return sorted(p.stem for p in folder.glob("*.wav") if p.with_suffix(".txt").exists()) if folder.is_dir() else []
+    return sorted(p.stem for p in Path(folder).glob("*.wav")
+                  if p.stem == p.stem.strip() and p.stem not in (".", "..")
+                  and p.is_file() and p.with_suffix(".txt").is_file())
 
 
 class Section(BaseModel):
@@ -128,18 +130,18 @@ class Speech(Section):
     tts: str = Field(title="Speech synthesis (TTS)", examples=TTS_MODELS,
                      description="Kokoro is fast with per-language voices. Fish Audio S2 Pro is expressive and can "
                                  "clone a voice from models/voices/. A new model loads when the bridge restarts.")
-    show_speech_bubble: bool = Field(False, strict=True, title="Show speech bubble",
-                                     description="Display sentences on the screen as Stackchan speaks.")
     fish_voice: str = Field("", title="Voice",
                             description="Reference clip in models/voices/ (<name>.wav + <name>.txt) for Fish Audio S2. "
                                         "Leave blank for the default voice.")
     voices: Voices = Field(title="Voice by language", description="Choose a voice for each language.")
+    show_speech_bubble: bool = Field(False, strict=True, title="Show speech bubble",
+                                     description="Display sentences on the screen as Stackchan speaks.")
 
     @field_validator("fish_voice")
     @classmethod
     def simple_voice_name(cls, value):
         value = value.strip()
-        if value and (Path(value).name != value or value in (".", "..")):
+        if value and (Path(value).name != value or value in (".", "..") or "\0" in value):
             raise ValueError("Use a voice name from models/voices/, not a path")
         return value
 
@@ -176,7 +178,7 @@ class Settings(Section):
     _root: Path = PrivateAttr(default_factory=Path.cwd)
 
     def path(self, name):
-        """prompts, models, memory or people, in the folder of settings.json."""
+        """Resolve a project path relative to settings.json."""
         return self._root / PATHS[name]
 
     def apply(self, new):

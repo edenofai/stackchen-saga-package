@@ -1,7 +1,9 @@
 """XiaoZhi Opus framing: mono microphone packets in, 24 kHz speaker frames out."""
 
+import io
 import struct
 import subprocess
+import wave
 
 import opuslib_next as opus
 
@@ -14,6 +16,19 @@ MIC_RATE = 16000  # microphone decode rate for WebRTC VAD, Qwen3-ASR, and ECAPA-
 FRAME_MS = 120
 SAMPLES = RATE * FRAME_MS // 1000
 FRAME_BYTES = SAMPLES * 2
+
+
+def wav_bytes(pcm, rate=RATE):
+    """Wrap mono 16-bit PCM in a WAV header for browser playback."""
+    if not pcm:
+        raise ValueError("Empty audio")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(pcm)
+    return buf.getvalue()
 
 
 def notification_ogg(pcm):

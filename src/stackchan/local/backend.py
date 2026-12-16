@@ -1,4 +1,4 @@
-"""Local speech pipeline: WebRTC VAD -> Qwen3-ASR -> LangChain agent -> Kokoro."""
+"""Local speech pipeline: WebRTC VAD -> Qwen3-ASR -> LangChain agent -> Kokoro or Fish Audio."""
 
 import asyncio
 import contextlib
@@ -93,6 +93,10 @@ class Local:
 
     def stop_listening(self):
         self.recorder.stop()
+
+    async def preview_voice(self, tts, voice, language="english"):
+        """Synthesize a short voice sample for Settings without keeping two TTS models loaded."""
+        return await self.speech.preview(tts, voice, language)
 
     async def battery_speech(self, facts, level):
         """Return the line as the model wrote it, placeholder and all, since it comes back as the line to retire.

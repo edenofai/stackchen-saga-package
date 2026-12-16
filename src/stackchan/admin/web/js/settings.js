@@ -1,5 +1,5 @@
 // Settings: a form over settings.json, drawn from its JSON schema.
-import { api, failed, get } from "./api.js";
+import { api, failed, get, postBlob } from "./api.js";
 import { renderSection } from "./settings-fields.js";
 import { SAVE_TITLE, app, h, navItem, notice, pageHead, plural, put, showing, subtle, toast } from "./ui.js";
 
@@ -11,12 +11,84 @@ let draft = null;           // unsaved settings
 let modelRequest = 0;       // ignore late responses after a provider or URL change
 const fields = new Map();   // settings path -> field and validation message
 let stopSpy = null;         // detaches the sidebar scroll-spy when settings re-renders or closes
+let previewRequest = 0;     // ignore late voice previews after stop or re-render
+let previewAudio = null;    // currently playing sample Audio element
+let previewUrl = null;      // blob URL to revoke when playback stops
+let previewButton = null;   // active Test button while fetching or playing
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const isFish = (model) => /fish/i.test(model || "");
+
+function setPreviewBusy(busy) {
+  for (const entry of fields.values()) {
+    if (entry.test) entry.test.disabled = busy;
+  }
+}
+
+function stopPreview() {
+  previewRequest++;
+  if (previewAudio) {
+    previewAudio.pause();
+    previewAudio = null;
+  }
+  if (previewUrl) {
+    URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+  }
+  if (previewButton) {
+    previewButton.textContent = "Test";
+    previewButton.classList.remove("playing");
+    previewButton.removeAttribute("aria-busy");
+    previewButton = null;
+  }
+  setPreviewBusy(false);
+}
+
+async function testVoice(key, button) {
+  if (previewButton === button && previewAudio) {
+    stopPreview();
+    return;
+  }
+  stopPreview();
+  const request = ++previewRequest;
+  const isFish = key === "speech.fish_voice";
+  const language = isFish ? "english" : key.slice("speech.voices.".length);
+  const voice = isFish ? (draft.speech?.fish_voice || "") : (draft.speech?.voices?.[language] || "");
+  const player = new Audio();
+  previewButton = button;
+  button.textContent = "Testing…";
+  button.setAttribute("aria-busy", "true");
+  setPreviewBusy(true);
+  try {
+    const clip = await postBlob("/admin/api/speech/test", { tts: draft.speech?.tts || "", voice, language });
+    if (request !== previewRequest) return;
+    if (!showing("settings") || !button.isConnected) {
+      stopPreview();
+      return;
+    }
+    previewUrl = URL.createObjectURL(clip);
+    previewAudio = player;
+    player.src = previewUrl;
+    player.addEventListener("ended", () => { if (previewAudio === player) stopPreview(); });
+    player.addEventListener("error", () => {
+      if (previewAudio === player) {
+        stopPreview();
+        toast("Could not play the voice sample.");
+      }
+    });
+    setPreviewBusy(false);
+    button.removeAttribute("aria-busy");
+    button.textContent = "Stop";
+    button.classList.add("playing");
+    await player.play();
+  } catch (error) {
+    if (request !== previewRequest) return;
+    stopPreview();
+    failed(error);
+  }
+}
 
 function syncSpeech() {
-  const fish = isFish(draft.speech?.tts);
+  const fish = /^fish[-_]/i.test(String(draft.speech?.tts).split("/").pop());
   fields.get("speech.voices").box.hidden = fish;
   fields.get("speech.fish_voice").box.hidden = !fish;
 }
@@ -90,6 +162,7 @@ function loadSettings(response) {
 export const dirty = () => Boolean(settings && !same(draft, settings.data));
 
 export function discard() {
+  stopPreview();
   if (settings) draft = structuredClone(settings.data);
 }
 
@@ -111,7 +184,11 @@ function setValue(path, value) {
     if (value !== "local") clearError(["llm", "base_url"]);
     relist();
   }
-  if (key === "speech.tts") syncSpeech();
+  if (key === "speech.tts") {
+    stopPreview();
+    syncSpeech();
+  }
+  if (key === "speech.fish_voice" || key.startsWith("speech.voices.")) stopPreview();
   if (key === "tools.search_web") fields.get("tools.search_provider").box.hidden = !value;
   updateSaveBar();
 }
@@ -161,6 +238,7 @@ function bindScrollSpy(sections) {
 export function render() {
   if (!showing("settings")) return;
   stopSpy?.();
+  stopPreview();
   fields.clear();
   if (!settings) {
     put(app, pageHead("Settings", INTRO),
@@ -168,7 +246,7 @@ export function render() {
     return;
   }
   const ctx = {
-    resolve, draftAt, setValue, relist,
+    resolve, draftAt, setValue, relist, testVoice,
     register: (key, entry) => fields.set(key, entry),
     tavilyAvailable: settings.tavily_available,
     fishVoices: settings.fish_voices || [],

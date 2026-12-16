@@ -16,7 +16,7 @@ The firmware handles Adam’s face and movements. The bridge on your computer ha
 
 ### The bridge
 
-- **Local on Apple Silicon.** Runs Qwen3-ASR and Kokoro TTS with voices for six languages. The same LangChain agent works with local models, ChatGPT, Claude, and Gemini.
+- **Local on Apple Silicon.** Runs Qwen3-ASR with Kokoro or Fish Audio S2 Pro for speech synthesis. The same LangChain agent works with local models, ChatGPT, Claude, and Gemini.
 - **Speaker recognition and people memory.** The bridge uses ECAPA-TDNN voiceprints to help Adam recognize who’s speaking and recall the notes you keep about them. He records samples through the robot’s microphone, and the bridge saves only the voiceprints.
 - **Persistent conversation memory.** The bridge saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
 - **Vision, web search, and robot tools.** Enable or disable tools for on-demand in-memory camera photos, live web search, head turns, gestures, and sleep. The sleep tool says goodbye, re-centers the head, and closes the session.
@@ -65,7 +65,7 @@ Generate a shared token with `openssl rand -hex 24` and paste it as `STACKCHAN_T
 
 ### Chapter 2. Start the bridge
 
-Qwen3-ASR transcribes what Adam hears, your chosen model handles reasoning and vision, Kokoro voices his replies, and ECAPA-TDNN recognizes enrolled voices. Run the model server on your Mac (such as LM Studio, Ollama, or oMLX) to keep audio, photos, and reasoning local.
+Qwen3-ASR transcribes what Adam hears, your chosen model handles reasoning and vision, Kokoro voices his replies by default, and ECAPA-TDNN recognizes enrolled voices. Run the model server on your Mac (such as LM Studio, Ollama, or oMLX) to keep audio, photos, and reasoning local.
 
 ```sh
 uv run --locked --env-file .env stackchan
@@ -116,7 +116,8 @@ While Adam is listening, he stays quiet when you speak to someone else. Say “A
 | “What’s the weather in New York?” | He asks for a moment, checks the web, and names a source. |
 | “Good night, Adam.” | He says goodbye, faces forward, and closes the session. Two minutes of silence also ends the session. |
 
-- **Voice by language.** Choose which Kokoro voice Adam uses for each language under **Settings → Voice by language**. [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
+- **Speech synthesis.** Choose Kokoro or Fish Audio S2 Pro under **Settings → Speech** and restart the bridge after switching models. With Kokoro, pick a voice for each language under **Voice by language**. [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
+- **Fish Audio S2 Pro.** Try the default voice or put a recording and its UTF-8 transcript in `models/voices/` as a matching pair, such as `sample.wav` and `sample.txt`. Reload Settings and select **sample** under **Voice**. Voice changes take effect without a restart. Fish Audio uses volume for lip-sync.
 - **Low-battery reminders.** While Adam is awake in **AI.AGENT**, he pulls a sad face at **20%, 10%, and 5%**, and the bridge voices a fresh complaint about the charge level. If he wakes at 8%, he warns once at 8% and saves the last warning for 5%. Plugging in resets the warnings. He waits for a gap in conversation and can speak with the mic closed. With the bridge offline, he still shows the sad face and sleeps on schedule. Edit **Low battery** on the console’s **Prompts** page to change the delivery.
 - **Conversation memory.** `memory.sqlite` stores conversation history per robot. Reconnect within five minutes to resume the conversation. After five minutes disconnected, the bridge starts a fresh one while keeping earlier history in SQLite.
 - **Speaker recognition.** Add people and record their voices on the console’s **Memory** page. Speech reaches the model as `Heard from Jeffrey: …` on a clear match, `Heard from someone who sounds like Jeffrey: …` on a likely match, and `Heard: …` otherwise (including replies too short to judge). A recording of someone’s voice can also match. The bridge stores each person’s name, notes, and voiceprint in `people.sqlite` and discards the audio.

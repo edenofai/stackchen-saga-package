@@ -9,13 +9,14 @@ dependencies = [
     "langchain-core>=1.8.5",  # native @tool definitions
     "opuslib-next>=1.3.2",
     "pydantic>=2.14",  # validates settings.json
-    # On-device speech: Qwen3-ASR and Kokoro on MLX, plus WebRTC VAD.
+    # On-device speech: Qwen3-ASR, Kokoro and Fish Audio on MLX, plus WebRTC VAD.
     # Released from github.com/Neywa-Labs/mlx-audio (formerly Blaizzy/mlx-audio); 0.6.9 includes Qwen3-ASR.
     "mlx-audio>=0.6.9",
     "misaki==0.9.4",
     "en-core-web-sm",
     "webrtcvad-wheels>=2.0.14",
     "numpy>=2.5",
+    "scipy",  # resample Fish Audio to the speaker rate
     "huggingface-hub>=2.5",
     # LangChain agent, SQLite memory, and web search
     # (DuckDuckGo by default, or Tavily with TAVILY_API_KEY).
