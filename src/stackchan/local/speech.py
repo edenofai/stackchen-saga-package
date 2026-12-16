@@ -152,8 +152,7 @@ class Speech:
         jieba.setLogLevel(logging.WARNING)  # Kokoro's Mandarin G2P prints its dictionary loading twice otherwise
         asr = local_model(settings.speech.asr, self.root)
         voice = local_model(speaker.MODEL, self.root)
-        # Each model is warmed up as it loads, compiling kernels and Kokoro's English and Mandarin G2P, so the first
-        # turn is fast.
+        # Warm up model kernels and speech front ends before the first turn.
         started = time.perf_counter()
         self.asr = load_asr(str(asr))
         self._transcribe(bytes(MIC_RATE))
@@ -246,7 +245,7 @@ class Speech:
             yield sound, timed
 
     def _fish_cues(self, text, language, samples):
-        if self._aligner is not None and language == "english" and not HAN.search(text):
+        if self._aligner is not None and language == "english":
             try:
                 timed = self._aligner.runs(text, samples)
                 if timed:
@@ -271,7 +270,7 @@ class Speech:
         except VoiceReferenceError:
             raise
         except Exception:  # one unpronounceable sentence must not end the reply
-            logging.exception("%s could not voice %r", "Fish Audio" if self._is_fish else "Kokoro", text)
+            logging.exception("%s could not voice %r", "Fish Audio" if fish else "Kokoro", text)
             return b"", []
         if not audio:
             return b"", []

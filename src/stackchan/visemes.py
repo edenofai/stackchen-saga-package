@@ -32,9 +32,14 @@ GAP = 3 * UNIT  # the longest break between two sounds that is not a pause: its 
 
 def sound_runs(symbol, length):
     """Draw a timed sound from either engine, gliding between two poses for a diphthong."""
-    if (glide := GLIDES.get(symbol)) and length > 1:
-        return [(glide[0], length // 2), (glide[1], length - length // 2)]
-    return [(SOUNDS.get(symbol, NARROW), length)]
+    glide = GLIDES.get(symbol)
+    if glide is None:
+        return [(SOUNDS.get(symbol, NARROW), length)]
+    first, second = glide
+    half = length // 2
+    if half:
+        return [(first, half), (second, length - half)]
+    return [(second, length)]
 
 
 def runs(phonemes, durations, vocab, samples):

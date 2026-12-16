@@ -91,12 +91,30 @@ class SpansTest(unittest.TestCase):
 class CharsiuTest(unittest.TestCase):
     def test_pauses_closures_glides_and_partial_last_slot(self):
         # Charsiu's classes for silence, P, IY, silence, B, AY. Don't apply Kokoro's 45 ms offset.
-        scores = np.eye(42, dtype=np.float32)[[0, 27, 8, 8, 0, 0, 26, 37, 37, 37]]
+        scores = np.eye(42, dtype=np.float32)[[0, 27, 8, 8, 0, 0, 0, 0, 26, 37, 37, 37]]
         step = charsiu.STEP
-        self.assertEqual(charsiu.align(scores, "pibI", 10 * step - 1), [
-            (REST, step), (CLOSED, step), (EE, 2 * step), (REST, 2 * step), (CLOSED, step),
+        self.assertEqual(charsiu.align(scores, "pibI", 12 * step - 1), [
+            (REST, step), (CLOSED, step), (EE, 2 * step), (REST, 4 * step), (CLOSED, step),
             (AH, 3 * step // 2 - 1), (EE, 3 * step // 2)])
         self.assertLessEqual(charsiu.PHONE_ID.keys(), SOUNDS.keys() | GLIDES.keys())
+
+    def test_only_the_acoustically_supported_inner_closure_snaps_shut(self):
+        classes = [8] * 9 + [27] + [6] * 4
+        scores = np.eye(42, dtype=np.float32)[classes]
+        cues = charsiu.align(scores, "ibipu", len(classes) * charsiu.STEP)
+        self.assertEqual(cues, [(EE, 9 * charsiu.STEP), (CLOSED, charsiu.STEP), (OO, SLOT)])
+        self.assertEqual(frame(placed(cues), 0), 0x0331)
+
+    def test_alignment_cannot_skip_the_first_phone(self):
+        scores = np.eye(42, dtype=np.float32)[[8, 8, 8]]
+        step = charsiu.STEP
+        self.assertEqual(charsiu.align(scores, "pi", 3 * step), [(CLOSED, step), (EE, 2 * step)])
+
+    def test_vowels_carry_through_brief_consonants_and_silence(self):
+        classes = [8] * 4 + [7] * 3 + [6] * 4 + [0] * 3 + [4] * 4 + [0] * 4 + [8] * 4
+        scores = np.eye(42, dtype=np.float32)[classes]
+        cues = charsiu.align(scores, "inuæi", len(classes) * charsiu.STEP)
+        self.assertEqual(cues, [(EE, SLOT), (OO, 7 * charsiu.STEP), (AH, 7 * charsiu.STEP), (REST, SLOT), (EE, SLOT)])
 
     def test_text_constrains_the_path_even_when_the_best_frame_label_disagrees(self):
         # The third frame sounds more like M than UW, but the spoken order is M UW M.
@@ -104,6 +122,16 @@ class CharsiuTest(unittest.TestCase):
         scores[2, 6] = 0.9
         step = charsiu.STEP
         self.assertEqual(charsiu.align(scores, "mum", 5 * step), [(CLOSED, step), (OO, 3 * step), (CLOSED, step)])
+
+    def test_english_reduced_vowels_keep_their_timing(self):
+        aligner = charsiu.Charsiu.__new__(charsiu.Charsiu)
+        aligner.g2p = mock.Mock(return_value=("bˈɜɹd lˈɪkəɹ ˈOpᵊn", None))
+        self.assertEqual("".join(aligner._symbols("Bird, liquor, open.")), "bɜdlɪkɚOpᵊn")
+        self.assertEqual(charsiu.PHONE_ID["ᵊ"], charsiu.PHONE_ID["ə"])
+
+    def test_one_sample_diphthong_ends_on_its_vowel(self):
+        scores = np.eye(42, dtype=np.float32)[[0, 37]]
+        self.assertEqual(charsiu.align(scores, "I", charsiu.STEP + 1), [(REST, charsiu.STEP), (EE, 1)])
 
     def test_unusable_alignment_returns_none(self):
         scores = np.eye(42, dtype=np.float32)[[0, 8, 0]]
@@ -252,9 +280,16 @@ class FishSynthesisTest(unittest.TestCase):
         self.assertEqual(fallback, loudness(aligner.runs.call_args.args[1]))
         with self.assertLogs(level="WARNING"):
             self.assertEqual(self.speech._synthesize("Hello.", "english"), (pcm, fallback))
-        for text, language in [("你好。", "english"), ("Bonjour.", "french")]:
-            self.assertEqual(self.speech._synthesize(text, language), (pcm, fallback))
+        self.assertEqual(self.speech._synthesize("Bonjour.", "french"), (pcm, fallback))
         self.assertEqual(aligner.runs.call_count, 2)
+
+    def test_fish_uses_volume_for_non_latin_replies_in_english_turns(self):
+        aligner = self.speech._aligner = charsiu.Charsiu.__new__(charsiu.Charsiu)
+        aligner.g2p = mock.Mock(return_value=("", None))
+        expected = self.speech._synthesize("Hello.", "english")
+        self.assertEqual(self.speech._synthesize("你好。", "english"), expected)
+        self.assertEqual(self.speech._synthesize("こんにちは。", "english"), expected)
+        aligner.g2p.assert_called_once_with("Hello.")
 
     def test_unavailable_aligner_does_not_block_fish_startup(self):
         settings.speech.fish_voice = ""
