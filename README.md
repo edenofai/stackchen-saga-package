@@ -52,30 +52,33 @@ To build and install Saga on your StackChan, follow the [firmware build guide](f
 
 ### Chapter 1. Power up
 
-You’ll need an Apple Silicon Mac, Python 3.13 or newer, `uv`, native Opus, and `ffmpeg`. On a fresh checkout, copy the example environment file into `.env`.
+On an Apple Silicon Mac with Homebrew, run this once. The bridge requires Python 3.13 or newer; these commands use Python 3.14 in a project virtual environment.
 
 ```sh
 brew install uv opus ffmpeg
 git clone https://github.com/edenofai/stackchen-saga-patch.git
 cd stackchen-saga-patch
-cp .env.example .env
+if [ ! -e .env ]; then
+  (umask 077
+   stackchan_token=$(openssl rand -hex 24) &&
+   sed "s/^STACKCHAN_TOKEN=$/STACKCHAN_TOKEN=$stackchan_token/" .env.example > .env)
+fi
+uv sync --locked --python 3.14
 ```
 
-Generate a shared token with `openssl rand -hex 24` and paste it as `STACKCHAN_TOKEN` in `.env`. The same token goes in the robot’s connection URL. [Example environment file](.env.example)
+The first sync installs Python if needed and downloads the locked dependencies, including the small spaCy English model Kokoro uses for pronunciation. If a package download times out, retry with `UV_HTTP_TIMEOUT=120 uv sync --locked --python 3.14`. Use the generated `STACKCHAN_TOKEN` in `.env` for both the console and the robot’s OTA URL.
 
 ### Chapter 2. Start the bridge
 
-Qwen3-ASR transcribes what Adam hears, your chosen model handles reasoning and vision, Kokoro voices his replies by default, and ECAPA-TDNN recognizes enrolled voices. Run the model server on your Mac (such as LM Studio, Ollama, or oMLX) to keep audio, photos, and reasoning local.
-
 ```sh
-uv run --locked --env-file .env stackchan
+uv run --no-sync --env-file .env stackchan
 ```
 
-The first start downloads any missing speech models to `models/` and warms them up. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16) · [ECAPA-TDNN voice weights](https://huggingface.co/aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX)
+The first start downloads missing speech weights to `models/` and warms them up before the [admin console](http://127.0.0.1:12800/admin) is available. Later starts reuse the weights; rerun the sync command above when dependencies change. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16) · [Fish Audio S2 Pro weights](https://huggingface.co/mlx-community/fish-audio-s2-pro-8bit) · [ECAPA-TDNN voice weights](https://huggingface.co/aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX)
 
 Open **Settings → Language model** in the [console](#chapter-5-tune-adam). Choose a provider and a model that supports tool calling. For camera questions, choose one that also accepts images.
 
-- **Local** is the default. Start your server and enter its **Base URL**, such as `http://127.0.0.1:11434/v1` for Ollama. Select a model from the server’s list. If your server requires a key, set `LLM_API_KEY` in `.env`. Set **Reasoning** to **not supported** if the server rejects `reasoning_effort`. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
+- **Local** is the default. Start a model server (LM Studio, Ollama, or oMLX), enter its **Base URL** (for example, `http://127.0.0.1:11434/v1` for Ollama), and select a model. If the server requires a key, set `LLM_API_KEY` in `.env`. Set **Reasoning** to **not supported** if the server rejects `reasoning_effort`. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
 - **ChatGPT** uses `OPENAI_API_KEY` for [OpenAI models](https://developers.openai.com/api/reference/resources/models/methods/list/).
 - **Claude** uses `ANTHROPIC_API_KEY` for [Anthropic models](https://platform.claude.com/docs/en/api/models/list).
 - **Gemini** uses `GEMINI_API_KEY` for [Google models](https://ai.google.dev/api/models).
@@ -88,7 +91,7 @@ Under **Settings → Tools → Web search**, enable search and choose DuckDuckGo
 
 ### Chapter 3. Make contact
 
-1. Put the Mac and robot on the same trusted LAN. StackChan uses 2.4 GHz Wi-Fi, and the bridge listens for HTTP and WebSocket connections on TCP port `12800` (`server.port` in `settings.json`). Allow incoming connections if macOS asks.
+1. Put the Mac and robot on the same trusted LAN. StackChan reaches the bridge over 2.4 GHz Wi-Fi on TCP port `12800` by default. Allow incoming connections if macOS asks.
 
 2. Set the robot’s XiaoZhi **OTA URL** (`wifi` → `ota_url` in NVS) using your Mac’s LAN IPv4 address and the token from `.env`. [XiaoZhi firmware lookup](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/ota.cc#L51)
 
@@ -100,7 +103,7 @@ Under **Settings → Tools → Web search**, enable search and choose DuckDuckGo
 
 3. Install the Saga firmware for Adam’s expressions, lip-sync, and movements. His experimental wake phrase also requires a separate assets image. Stock firmware still works with the bridge for voice conversations. [Firmware build guide](firmware/README.md) · [“Hi Adam” setup](#experimental-hi-adam-wake-phrase)
 
-4. Reconnect Wi-Fi if needed and open **AI.AGENT**. Tap Adam’s screen or say **“Hi Adam”** if you installed the wake assets. With factory assets, say **“Hi StackChan”**. Look for the connected robot on the console’s **Home** page. [Console](#chapter-5-tune-adam) · [M5Stack AI.AGENT guide](https://docs.m5stack.com/en/StackChan#ai-agent)
+4. Open **AI.AGENT**, then tap Adam’s screen or say **“Hi Adam”** with the wake assets installed (**“Hi StackChan”** with factory assets). The console’s **Home** page shows him as connected during a voice session. [Console](#chapter-5-tune-adam) · [M5Stack AI.AGENT guide](https://docs.m5stack.com/en/StackChan#ai-agent)
 
 ### Chapter 4. Try a scene
 
@@ -116,7 +119,7 @@ While Adam is listening, he stays quiet when you speak to someone else. Say “A
 | “What’s the weather in New York?” | He asks for a moment, checks the web, and names a source. |
 | “Good night, Adam.” | He says goodbye, faces forward, and closes the session. Two minutes of silence also ends the session. |
 
-- **Speech synthesis.** Choose Kokoro or Fish Audio S2 Pro under **Settings → Speech** and restart the bridge after switching models. With Kokoro, pick a voice for each language under **Voice by language**. [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
+- **Speech synthesis.** Choose Kokoro or Fish Audio S2 Pro under **Settings → Speech** and restart the bridge after switching models. With Kokoro, pick a voice for each language under **Voice by language**. Click **Test** beside any voice dropdown to play a short sample in the browser before saving; when previewing a different synthesis model, the bridge unloads the current one first so only one TTS model stays loaded in `mlx-audio` at a time. [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
 - **Fish Audio S2 Pro.** Try the default voice or put a recording and its UTF-8 transcript in `models/voices/` as a matching pair, such as `sample.wav` and `sample.txt`. Reload Settings and select **sample** under **Voice**. Voice changes take effect without a restart. Fish Audio uses volume for lip-sync.
 - **Low-battery reminders.** While Adam is awake in **AI.AGENT**, he pulls a sad face at **20%, 10%, and 5%**, and the bridge voices a fresh complaint about the charge level. If he wakes at 8%, he warns once at 8% and saves the last warning for 5%. Plugging in resets the warnings. He waits for a gap in conversation and can speak with the mic closed. With the bridge offline, he still shows the sad face and sleeps on schedule. Edit **Low battery** on the console’s **Prompts** page to change the delivery.
 - **Conversation memory.** `memory.sqlite` stores conversation history per robot. Reconnect within five minutes to resume the conversation. After five minutes disconnected, the bridge starts a fresh one while keeping earlier history in SQLite.
@@ -136,7 +139,7 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 
 - **Memory** lists the people Adam knows. The bridge adds each person’s name and notes to the system prompt from the next conversation. Wake Adam, wait for his greeting, then press **Record** for each of the five sentences and read it aloud in any language. He stays quiet while his microphone records. Each sample stops when you pause and shows how many seconds of speech it captured. You can retry or skip a sentence that fails. The first new sample replaces the old voiceprint when you record again.
 
-- **Settings** edits `settings.json`. Choose the server address, language model provider, model, local reasoning effort, and per-language voices. **Speech** includes the speech bubble switch. **Tools** includes the Web search provider and individual tool switches. Robot timings and head limits stay in code. Saved settings apply from the next conversation; server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
+- **Settings** edits `settings.json`. Choose the server address, language model provider, model, local reasoning effort, and speech models and voices. **Speech** lets you preview voices with **Test** and toggle the speech bubble. **Tools** includes the Web search provider and individual tool switches. Robot timings and head limits stay in code. Saved settings apply from the next conversation; server address and speech model changes apply on restart. You can also edit `settings.json` by hand (VS Code shows field descriptions from `settings.schema.json`) and restart the bridge.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)
 
