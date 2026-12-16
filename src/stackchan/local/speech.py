@@ -14,6 +14,7 @@ from .. import visemes
 from ..audio import MIC_RATE, RATE
 from ..settings import FISH_MODEL, settings
 from . import speaker
+from .charsiu import Charsiu
 from .sentences import HAN
 
 
@@ -83,6 +84,7 @@ class Speech:
         self.tts = None
         self.tts_model = None  # repo currently loaded in self.tts; at most one TTS model stays loaded
         self._reference = None  # (cache key, encoded prompt) for the last voice
+        self._aligner = None  # loaded once at Fish startup, independent of TTS preview swaps
 
     async def run(self, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(self.pool, fn, *args)
@@ -129,7 +131,12 @@ class Speech:
         self.tts_model = repo
         if warmup:
             if self._is_fish:
-                self._voice("Hi.", "english", mouth_cues=False)
+                try:
+                    self._aligner = Charsiu(self.root)
+                    logging.info("Loaded Charsiu Tiny for English lip-sync")
+                except Exception as exc:
+                    logging.warning("Could not load Charsiu (%s). Moving the mouth by volume.", exc)
+                self._voice("Hi.", "english")
             else:
                 self._voice("Hello.", "english", mouth_cues=False)
                 self._voice("你好。", "mandarin", mouth_cues=False)
@@ -238,16 +245,27 @@ class Speech:
                     logging.warning("Kokoro timing unavailable for %r. Moving the mouth by volume.", text)
             yield sound, timed
 
+    def _fish_cues(self, text, language, samples):
+        if self._aligner is not None and language == "english" and not HAN.search(text):
+            try:
+                timed = self._aligner.runs(text, samples)
+                if timed:
+                    return timed
+            except Exception as exc:
+                logging.warning("Charsiu alignment failed (%s). Moving the mouth by volume.", exc)
+        return loudness(samples)
+
     def _voice(self, text, language, mouth_cues=True, voice=None):
         import mlx.core as mx
 
-        parts = self._fish_parts(text, voice) if self._is_fish else self._kokoro_parts(text, language, mouth_cues, voice)
+        fish = self._is_fish
+        parts = self._fish_parts(text, voice) if fish else self._kokoro_parts(text, language, mouth_cues, voice)
         audio, cues = [], []
         try:
             with closing(parts):
                 for sound, timed in parts:
                     audio.append(sound)
-                    if mouth_cues:
+                    if mouth_cues and not fish:
                         cues.extend(timed if timed is not None else loudness(sound))
                     mx.clear_cache()
         except VoiceReferenceError:
@@ -258,6 +276,9 @@ class Speech:
         if not audio:
             return b"", []
         samples = audio[0] if len(audio) == 1 else np.concatenate(audio)
+        if mouth_cues and fish:
+            # Fish can split a sentence across several results without giving us each part's text.
+            cues = self._fish_cues(text, language, samples)
         return (samples * 32767).astype("<i2").tobytes(), cues
 
     def _synthesize(self, text, language, mouth_cues=True):

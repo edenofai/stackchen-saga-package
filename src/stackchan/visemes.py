@@ -1,4 +1,4 @@
-"""Mouth shapes for lip-sync: Kokoro's phonemes and their durations become one pose per 40 ms of audio."""
+"""Mouth shapes for lip-sync: timed phonemes become one pose per 40 ms of audio."""
 
 from .audio import RATE, SAMPLES
 
@@ -30,6 +30,13 @@ EARLY = RATE * 45 // 1000  # samples every pose is moved ahead, out of the silen
 GAP = 3 * UNIT  # the longest break between two sounds that is not a pause: its time goes to the next sound
 
 
+def sound_runs(symbol, length):
+    """Draw a timed sound from either engine, gliding between two poses for a diphthong."""
+    if (glide := GLIDES.get(symbol)) and length > 1:
+        return [(glide[0], length // 2), (glide[1], length - length // 2)]
+    return [(SOUNDS.get(symbol, NARROW), length)]
+
+
 def runs(phonemes, durations, vocab, samples):
     """Return a (pose, samples) run for each sound in one Kokoro result, in order and covering all its audio.
 
@@ -49,7 +56,8 @@ def runs(phonemes, durations, vocab, samples):
         if SOUNDS.get(symbol) == REST or (symbol in AFTER and (pause or not runs)):
             pause += units * UNIT
         elif symbol in AFTER:
-            runs[-1][1] += units * UNIT
+            pose, length = runs[-1]
+            runs[-1] = (pose, length + units * UNIT)
         elif symbol in BEFORE:
             stress += units * UNIT
         else:
@@ -57,14 +65,11 @@ def runs(phonemes, durations, vocab, samples):
             if runs and pause <= GAP:  # a break between two words, not a pause
                 length, pause = length + pause, 0
             if pause:
-                runs.append([REST, pause])
+                runs.append((REST, pause))
                 pause = 0
-            if glide := GLIDES.get(symbol):
-                runs += [[glide[0], length // 2], [glide[1], length - length // 2]]
-            else:  # a symbol a newer vocabulary adds is most likely a consonant
-                runs.append([SOUNDS.get(symbol, NARROW), length])
-    runs.append([REST, pause + stress + durations[-1] * UNIT + early])
-    return [tuple(run) for run in runs]
+            runs.extend(sound_runs(symbol, length))
+    runs.append((REST, pause + stress + durations[-1] * UNIT + early))
+    return runs
 
 
 def frame(spans, start):

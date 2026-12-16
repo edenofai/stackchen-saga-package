@@ -31,7 +31,7 @@ The first Saga firmware release introduced these features.
 
 - **Faster, smoother movement.** Head motion steps up from a 120 ms loop to a steady 20 ms clock, plus a gentle nod for “yes” and a graceful head shake for “absolutely not.”
 - **A new amber expression set.** Honey-amber eyes and animated lids let Adam grin, sulk, blink, and look away while he thinks.
-- **Phonetic lip-sync.** Kokoro phoneme timing drives the mouth shapes on the screen. Ask Adam to say “banana” and watch his mouth form the word.
+- **Phonetic lip-sync.** Kokoro supplies its own phoneme timings. For English replies from Fish Audio, Charsiu Tiny matches the sounds to the generated audio. Ask Adam to say “banana” and watch his mouth form the word.
 - **Steady speech while moving.** Audio stays ahead of motion and display work, so he can look around mid-joke and still land the punchline.
 - **Low-battery attitude.** At 20%, 10%, and 5%, Adam pulls a sad face and asks for the charger with a frankly unnecessary remark.
 - **Voice wake-up and steadier photos.** The bridge can give a spoken greeting on voice wake. The camera waits for head movement to settle before taking a photo.
@@ -138,7 +138,8 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 - **Memory** lists the people Adam knows and adds their names and notes to the system prompt from the next conversation. Wake Adam, wait for his greeting, then press **Record** for each of the five sentences and read it aloud in any language. He stays quiet while recording, stops when you pause, and stores only the voiceprints in `people.sqlite`. Recording again replaces the old voiceprint on the first new sample.
 
 - **Settings** edits `settings.json` (you can also edit it by hand with `settings.schema.json` in VS Code and restart). Saved settings apply from the next conversation; server address and speech model changes apply on restart.
-  - **Speech:** Choose Qwen3-ASR (`0.6B` or `1.7B`) and either **Kokoro** ([voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)) for per-language voices or **Fish Audio S2 Pro** (uses volume for lip-sync). For Fish voice cloning, put a matching recording and UTF-8 transcript in `models/voices/` (such as `sample.wav` and `sample.txt`), reload Settings, and select it under **Voice**. Click **Test** beside any voice dropdown to preview a sample in the browser; the bridge unloads the active TTS model first so only one stays loaded in `mlx-audio`. You can also toggle the on-screen speech bubble here.
+  - **Speech:** Choose Qwen3-ASR (`0.6B` or `1.7B`) and either **Kokoro** ([voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)) for per-language voices or **Fish Audio S2 Pro**. For Fish voice cloning, put a matching recording and UTF-8 transcript in `models/voices/` (such as `sample.wav` and `sample.txt`), reload Settings, and select it under **Voice**. Click **Test** beside any voice dropdown to preview a sample in the browser; the bridge unloads the active TTS model first so only one stays loaded in `mlx-audio`. You can also toggle the on-screen speech bubble here.
+  - **Fish lip-sync:** The first start with Fish downloads [Charsiu Tiny English](https://huggingface.co/charsiu/en_w2v2_tiny_fc_10ms) (93 MB) into `models/`. It runs locally on MLX. For other languages or if alignment fails, the mouth follows the volume instead.
   - **Tools:** Switch **Take photo** and **Web search** on or off and choose DuckDuckGo or Tavily.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)

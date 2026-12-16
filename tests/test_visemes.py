@@ -11,7 +11,8 @@ import opuslib_next as opus
 
 from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES
 from stackchan.device import Device
-from stackchan.local.speech import FISH_GAIN, PREVIEW_TEXT, Speech, VoiceReferenceError, local_model
+from stackchan.local import charsiu
+from stackchan.local.speech import FISH_GAIN, PREVIEW_TEXT, Speech, VoiceReferenceError, local_model, loudness
 from stackchan.settings import FISH_MODEL, TTS_MODELS, settings
 from stackchan.visemes import (AFTER, AH, BEFORE, CLOSED, EARLY, EE, GLIDES, NARROW, OO, REST, SCHWA, SLOT, SOUNDS,
                                UNIT, frame, runs)
@@ -85,6 +86,41 @@ class SpansTest(unittest.TestCase):
         if not config.exists():
             self.skipTest("Kokoro has not been downloaded")
         self.assertEqual(set(json.loads(config.read_text(encoding="utf-8"))["vocab"]), VOCAB)
+
+
+class CharsiuTest(unittest.TestCase):
+    def test_pauses_closures_glides_and_partial_last_slot(self):
+        # Charsiu's classes for silence, P, IY, silence, B, AY. Don't apply Kokoro's 45 ms offset.
+        scores = np.eye(42, dtype=np.float32)[[0, 27, 8, 8, 0, 0, 26, 37, 37, 37]]
+        step = charsiu.STEP
+        self.assertEqual(charsiu.align(scores, "pibI", 10 * step - 1), [
+            (REST, step), (CLOSED, step), (EE, 2 * step), (REST, 2 * step), (CLOSED, step),
+            (AH, 3 * step // 2 - 1), (EE, 3 * step // 2)])
+        self.assertLessEqual(charsiu.PHONE_ID.keys(), SOUNDS.keys() | GLIDES.keys())
+
+    def test_text_constrains_the_path_even_when_the_best_frame_label_disagrees(self):
+        # The third frame sounds more like M than UW, but the spoken order is M UW M.
+        scores = np.eye(42, dtype=np.float32)[[3, 6, 3, 6, 3]]
+        scores[2, 6] = 0.9
+        step = charsiu.STEP
+        self.assertEqual(charsiu.align(scores, "mum", 5 * step), [(CLOSED, step), (OO, 3 * step), (CLOSED, step)])
+
+    def test_unusable_alignment_returns_none(self):
+        scores = np.eye(42, dtype=np.float32)[[0, 8, 0]]
+        samples = 3 * charsiu.STEP
+        self.assertIsNone(charsiu.align(scores, "", samples))
+        self.assertIsNone(charsiu.align(scores, "pi", samples))
+        self.assertIsNone(charsiu.align(scores, "i", samples + 1))
+        scores[1, 8] = np.nan
+        self.assertIsNone(charsiu.align(scores, "i", samples))
+
+    def test_unverified_weights_are_never_opened_as_an_archive(self):
+        root = temp_folder(self)
+        folder = root / charsiu.MODEL.split("/")[-1]
+        folder.mkdir()
+        (folder / "pytorch_model.bin").write_bytes(b"unexpected checkpoint")
+        with self.assertRaisesRegex(ValueError, "Unexpected Charsiu checkpoint"):
+            charsiu.weights(root)
 
 
 class SynthesisTest(unittest.TestCase):
@@ -191,6 +227,48 @@ class FishSynthesisTest(unittest.TestCase):
         self.assertIn(SCHWA, [pose for pose, _ in cues])
         self.assertEqual(self.speech._synthesize("Hello.", "english", mouth_cues=False), (pcm, []))
         self.assertEqual(self.fish.prepared, [])
+
+    def test_fish_aligns_all_parts_once_without_changing_audio(self):
+        aligner = self.speech._aligner = mock.Mock()
+        parts = list(self.fish.generate("Hi.", 2048)) * 2
+        expected = [(CLOSED, RATE // 5), (OO, RATE // 5)]
+        aligner.runs.return_value = expected
+        with mock.patch.object(self.fish, "generate", return_value=parts):
+            pcm, cues = self.speech._synthesize("Blue.", "english")
+            self.assertEqual(self.speech._synthesize("Blue.", "english", mouth_cues=False), (pcm, []))
+            self.speech._preview(FISH_MODEL, "sample")
+        aligner.runs.assert_called_once()
+        text, samples = aligner.runs.call_args.args
+        self.assertEqual(text, "Blue.")
+        self.assertEqual(len(samples), 2 * RATE // 5)
+        self.assertEqual(pcm, (samples * 32767).astype("<i2").tobytes())
+        self.assertEqual(cues, expected)
+
+    def test_fish_keeps_speaking_if_alignment_fails_or_language_is_unsupported(self):
+        aligner = self.speech._aligner = mock.Mock()
+        aligner.runs.side_effect = [None, RuntimeError("bad alignment")]
+        pcm, fallback = self.speech._synthesize("Hello.", "english")
+        self.assertTrue(pcm)
+        self.assertEqual(fallback, loudness(aligner.runs.call_args.args[1]))
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(self.speech._synthesize("Hello.", "english"), (pcm, fallback))
+        for text, language in [("你好。", "english"), ("Bonjour.", "french")]:
+            self.assertEqual(self.speech._synthesize(text, language), (pcm, fallback))
+        self.assertEqual(aligner.runs.call_count, 2)
+
+    def test_unavailable_aligner_does_not_block_fish_startup(self):
+        settings.speech.fish_voice = ""
+        tts = SimpleNamespace(load=lambda path: self.fish)
+        with (mock.patch.dict(sys.modules, {"mlx_audio.tts": tts}),
+              mock.patch("stackchan.local.speech.local_model", return_value=self.speech.root),
+              mock.patch("stackchan.local.speech.Charsiu", side_effect=OSError("offline")) as load,
+              self.assertLogs(level="WARNING")):
+            self.speech._load_tts(FISH_MODEL, warmup=True)
+            pcm, cues = self.speech._synthesize("Still here.", "english")
+        load.assert_called_once_with(self.speech.root)
+        self.assertIn("tts", self.speech.ready)
+        self.assertTrue(pcm)
+        self.assertEqual({pose for pose, _ in cues}, {REST, SCHWA})
 
     def test_reuses_reference_until_transcript_changes(self):
         self.speech._synthesize("First line.", "english")
