@@ -13,6 +13,7 @@ from .camera import make_take_photo
 from .express import make_express
 from .head import make_turn_head
 from .search import make_search_web
+from .show import SHOW, dismiss_show, make_show
 from .sleep import make_sleep
 from .speak import speak
 from .stay_quiet import stay_quiet
@@ -24,6 +25,7 @@ REGISTRY: tuple[ToolEntry, ...] = (
     ToolEntry(make_search_web, setting="search_web", needs_search=True),
     ToolEntry(make_turn_head, device_tool=HEAD),
     ToolEntry(make_take_photo, setting="take_photo", device_tool=CAMERA),
+    ToolEntry(make_show, setting="show", device_tool=SHOW),
 )
 
 # What a fully equipped robot reports; the Admin preview has no connected robot to ask.
@@ -84,6 +86,8 @@ class Toolbox(ToolContext):
 __all__ = [
     "ALL_DEVICE_TOOLS",
     "HEAD",
+    "SHOW",
+    "dismiss_show",
     "HeadController",
     "NATIVE_GESTURES",
     "REGISTRY",

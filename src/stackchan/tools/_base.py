@@ -1,5 +1,6 @@
 """Shared tool context, schema helpers, and uniform device error handling."""
 
+import asyncio
 import functools
 import logging
 from collections.abc import Awaitable, Callable
@@ -28,6 +29,8 @@ class ToolContext:
         self.device = device
         self.search = search
         self.head = HeadController(device)
+        self.show_lock = asyncio.Lock()
+        self.showing = False  # may still be on screen until the device timer expires
         self.photo_taken = False
         self.latest_photo: str | None = None  # JPEG data URL kept out of serialized chat history
         self.looked_up = False  # a lookup has returned, and its doubtful face waits for the answer to start

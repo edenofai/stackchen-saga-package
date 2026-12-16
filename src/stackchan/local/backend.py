@@ -17,7 +17,7 @@ from ..audio import MIC_RATE
 from ..prompts import heard, stamped, with_people
 from ..settings import settings
 from ..status import row
-from ..tools import Toolbox
+from ..tools import Toolbox, dismiss_show
 from . import agent, search, speaker
 from .sentences import split
 from .speech import model_name
@@ -221,6 +221,7 @@ class Conversation:
             await asyncio.gather(self.reply, return_exceptions=True)
             self.reply = None
             await agent.close_interrupted_calls(self.agent(), self.config)
+        await dismiss_show(self.toolbox)
         await self.device.stop()
 
     async def answer(self, utterance, heard_at, previous=None):

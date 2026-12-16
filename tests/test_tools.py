@@ -133,7 +133,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
                          set(Tools.model_fields) - {"search_provider"})
 
     def test_default_actions_remain_when_all_optional_tools_are_disabled(self):
-        disabled = Tools(search_web=False, take_photo=False)
+        disabled = Tools(search_web=False, take_photo=False, show=False)
         toolbox = Toolbox(self.device, self.search, enabled=disabled)
         tools = toolbox.langchain_tools()
         self.assertEqual([tool.name for tool in tools], ["express", "sleep", "turn_head", "speak", "stay_quiet"])

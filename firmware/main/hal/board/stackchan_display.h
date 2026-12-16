@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 #pragma once
+#include "show_overlay.h"
 #include <display/lvgl_display/lvgl_display.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
@@ -23,6 +24,8 @@ private:
     lv_obj_t* preview_image_                         = nullptr;
     esp_timer_handle_t preview_timer_                = nullptr;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
+
+    stackchan::show::Overlay drawing_;
 
     void SetIdleModifiers(bool idle);
 
@@ -48,6 +51,7 @@ public:
     virtual void SetStatus(const char* status) override;
     virtual void ShowNotification(const char* notification, int duration_ms = 3000) override;
 
+    bool ShowDrawing(std::string_view source, int seconds);
     void LvglLock();
     void LvglUnlock();
     lv_disp_t* GetLvglDisplay();

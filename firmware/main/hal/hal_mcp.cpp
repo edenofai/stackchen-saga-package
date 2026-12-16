@@ -9,9 +9,8 @@
 #include <stackchan/stackchan.h>
 #include <apps/common/common.h>
 #include <climits>
-#ifdef CONFIG_STACKCHAN_CAMERA_BENCHMARK
 #include "board/hal_bridge.h"
-#endif
+#include <stackchan/show/scene.h>
 
 using namespace stackchan;
 
@@ -36,6 +35,17 @@ void Hal::xiaozhi_mcp_init()
             return true;
         });
 #endif
+
+    mcp_server.AddTool(
+        "self.screen.show", "Show a static drawing. An empty scene with zero duration dismisses it.",
+        PropertyList({Property("scene", kPropertyTypeString).SetMaxLength(show::kMaxBytes),
+                      Property("duration", kPropertyTypeInteger, 0, 30)}),
+        [](const PropertyList& properties) -> ToolResult {
+            if (!hal_bridge::show_drawing(properties["scene"].value<std::string>(), properties["duration"].value<int>())) {
+                return std::unexpected("Invalid drawing or screen unavailable");
+            }
+            return true;
+        });
 
     // System Prompt：
     // You can control the robot's head. Use get_yaw and get_pitch to sense current position. Use set_yaw for horizontal

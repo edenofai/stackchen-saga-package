@@ -87,6 +87,12 @@ lv_disp_t* display_get_lvgl_display()
     return display->GetLvglDisplay();
 }
 
+bool show_drawing(std::string_view source, int seconds)
+{
+    auto display = static_cast<DISPLAY_TYPE*>(Board::GetInstance().GetDisplay());
+    return display && display->ShowDrawing(source, seconds);
+}
+
 void disply_lvgl_lock()
 {
     auto display = static_cast<DISPLAY_TYPE*>(Board::GetInstance().GetDisplay());

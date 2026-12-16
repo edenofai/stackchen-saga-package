@@ -1,0 +1,71 @@
+import asyncio
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock
+
+from pydantic import ValidationError
+
+from stackchan.settings import Tools
+from stackchan.tools import SHOW, Toolbox, dismiss_show
+from stackchan.tools.show import ShowArgs, compile_scene
+
+
+class ShowTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.device = SimpleNamespace(tools={SHOW}, sleep=False, call_tool=AsyncMock(return_value=True),
+                                      rpc=AsyncMock(), note_activity=lambda: None)
+        self.toolbox = Toolbox(self.device)
+        self.tools = {tool.name: tool for tool in self.toolbox.langchain_tools()}
+
+    def test_requires_setting_and_device_support(self):
+        self.assertIn("show", self.tools)
+        disabled = Toolbox(self.device, enabled=Tools(show=False))
+        self.assertNotIn("show", {tool.name for tool in disabled.langchain_tools()})
+        self.device.tools.clear()
+        self.assertNotIn("show", {tool.name for tool in self.toolbox.langchain_tools()})
+        for duration in [True, 0, 31, "5"]:
+            with self.assertRaises(ValidationError):
+                ShowArgs(code="lv.circle(10,10,5)", duration=duration)
+
+    async def test_only_compiled_commands_reach_the_device(self):
+        code = """
+        lv.rect(0,0,320,240,"#111122")
+        for i=1,2 do lv.circle(i*10, 10, 4) end
+        lv.ring(160,120,90,"#99bbff",3)
+        lv.line(0,0,319,math.sqrt(6))
+        lv.label("Hello world", 5, 30)
+        """
+        result = await self.tools["show"].ainvoke({"code": code})
+        self.assertTrue(result["success"])
+        self.device.call_tool.assert_awaited_once_with(
+            SHOW, duration=10, scene="rect 111122 0 0 320 240\ncircle FFC24A 10 10 4\ncircle FFC24A 20 10 4\n"
+                                     "ring 99bbff 160 120 90 3\nline FFC24A 0 0 319 2 2\nlabel FFC24A 5 30 20 Hello world")
+
+    async def test_bad_script_cannot_send_partial_instructions(self):
+        for code in [
+            "while true do end", "local a='x' for i=1,25 do a=a..a end",
+            "os.exit()", "io.open('file')", "python.eval('1')", "debug.sethook()", "require('io')",
+            "load('return 1')()", "('a'):rep(100)", "lv.circle(0,0,0/0)", "lv.label('a\\nb',1,2)",
+            "lv.circle(10,10,1,'#fff')", "lv.rect(0,0,321,10)", "lv.line(0,0,320,240)",
+            "lv.label('text',1,1,42)", "for i=1,65 do lv.circle(i,10,3) end",
+            "for i=1,64 do lv.label('" + "a"*80 + "',0,0) end",
+        ]:
+            with self.subTest(code=code):
+                result = await self.tools["show"].ainvoke({"code": "lv.circle(1,1,1)\n" + code})
+                self.assertIn("error", result)
+        self.device.call_tool.assert_not_awaited()
+        self.assertEqual(await compile_scene("lv.label('OK',0,0)"), "label FFC24A 0 0 20 OK")
+
+    async def test_sleep_clears_once_without_waiting_for_event_reader(self):
+        await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
+        await self.tools["sleep"].ainvoke({})
+        await dismiss_show(self.toolbox)
+        self.device.rpc.assert_awaited_once_with("tools/call", {"name": SHOW, "arguments": {"scene": "", "duration": 0}},
+                                                wait_for_reply=False)
+
+    async def test_abort_in_flight_can_dismiss_even_without_ack(self):
+        self.device.call_tool.side_effect = asyncio.CancelledError()
+        with self.assertRaises(asyncio.CancelledError):
+            await self.tools["show"].ainvoke({"code": "lv.circle(2,2,2)"})
+        await dismiss_show(self.toolbox)
+        self.device.rpc.assert_awaited_once()

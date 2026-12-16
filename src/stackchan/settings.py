@@ -160,6 +160,8 @@ class Speech(Section):
 
 
 class Tools(Section):
+    show: bool = Field(True, strict=True, title="Show",
+                       description="Let Adam draw temporary diagrams and labels on supported screens.")
     take_photo: bool = Field(True, strict=True, title="Take photo",
                              description="Capture a photo with StackChan's camera.")
     search_web: bool = Field(True, strict=True, title="Web search",

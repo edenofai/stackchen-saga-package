@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+#include "scene.h"
+#include <algorithm>
+#include <charconv>
+
+namespace stackchan::show {
+namespace {
+
+std::string_view Take(std::string_view& input, char separator)
+{
+    const auto end = input.find(separator);
+    const auto token = input.substr(0, end);
+    input.remove_prefix(end == input.npos ? input.size() : end + 1);
+    return token;
+}
+
+bool Number(std::string_view& line, int& out, int low, int high)
+{
+    const auto token = Take(line, ' ');
+    const auto end = token.data() + token.size();
+    const auto result = std::from_chars(token.data(), end, out);
+    return result.ec == std::errc{} && result.ptr == end && out >= low && out <= high;
+}
+
+bool ParseCommand(std::string_view line, Command& cmd)
+{
+    const auto kind = Take(line, ' ');
+    const auto rgb = Take(line, ' ');
+    if (rgb.size() != 6) return false;
+    const auto color = std::from_chars(rgb.data(), rgb.data() + 6, cmd.color, 16);
+    if (color.ec != std::errc{} || color.ptr != rgb.data() + 6) return false;
+    if (!Number(line, cmd.x, 0, 319) || !Number(line, cmd.y, 0, 239)) return false;
+
+    if (kind == "rect") {
+        cmd.kind = Kind::Rect;
+        if (!Number(line, cmd.width, 1, 320) || !Number(line, cmd.height, 1, 240)) return false;
+    } else if (kind == "circle" || kind == "ring") {
+        cmd.kind = kind == "circle" ? Kind::Circle : Kind::Ring;
+        if (!Number(line, cmd.radius, 1, 160)) return false;
+        if (cmd.kind == Kind::Ring && !Number(line, cmd.stroke, 1, 16)) return false;
+    } else if (kind == "line") {
+        cmd.kind = Kind::Line;
+        if (!Number(line, cmd.x2, 0, 319) || !Number(line, cmd.y2, 0, 239) ||
+            !Number(line, cmd.stroke, 1, 16)) return false;
+    } else if (kind == "label") {
+        cmd.kind = Kind::Label;
+        if (!Number(line, cmd.font_size, 16, 24) || cmd.font_size % 4 != 0) return false;
+        if (line.size() > 96 || line.find_first_not_of(' ') == line.npos ||
+            std::any_of(line.begin(), line.end(), [](unsigned char c) { return c < 32 || c == 127; })) return false;
+        cmd.text = line;
+        return true;
+    } else {
+        return false;
+    }
+    return line.empty();
+}
+
+}  // namespace
+
+std::optional<Scene> Parse(std::string_view source)
+{
+    if (source.empty() || source.size() > kMaxBytes) return std::nullopt;
+    Scene scene;
+    scene.reserve(kMaxCommands);
+    while (!source.empty()) {
+        if (scene.size() == kMaxCommands || !ParseCommand(Take(source, '\n'), scene.emplace_back())) {
+            return std::nullopt;
+        }
+    }
+    return scene;
+}
+
+}  // namespace stackchan::show

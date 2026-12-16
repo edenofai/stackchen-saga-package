@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+#include <hal/board/show_overlay.h>
+#include <cassert>
+#include <cstring>
+
+using namespace stackchan::show;
+
+int main()
+{
+    lv_init();
+    auto* display = lv_display_create(320, 240);
+    static uint16_t pixels[240][320];
+    static uint16_t buffer[20][320];
+    lv_display_set_buffers(display, buffer, nullptr, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, [](lv_display_t* d, const lv_area_t* area, uint8_t* data) {
+        const size_t bytes = lv_area_get_width(area) * sizeof(uint16_t);
+        for (int y = area->y1; y <= area->y2; ++y) {
+            std::memcpy(&pixels[y][area->x1], data, bytes);
+            data += bytes;
+        }
+        lv_display_flush_ready(d);
+    });
+    auto* face = lv_obj_create(lv_screen_active());
+    {
+        Overlay overlay;
+        overlay.Setup(face);
+        auto* panel = lv_obj_get_child(lv_screen_active(), -1);
+        overlay.Show(*Parse("rect FF0000 0 0 320 240\ncircle 00FF00 160 120 20\nring 0000FF 160 120 50 4\n"
+                            "line FFFFFF 0 20 319 20 2\nlabel FFFFFF 5 30 20 Hello"), 1);
+        lv_refr_now(display);
+        assert(lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
+        assert(pixels[0][0] == 0xf800 && pixels[120][160] == 0x07e0);
+        assert(pixels[120][208] == 0x001f && pixels[20][25] == 0xffff);
+
+        bool text_visible = false;
+        for (int y = 30; y < 54; ++y) {
+            for (int x = 5; x < 60; ++x) text_visible |= pixels[y][x] != 0xf800;
+        }
+        assert(text_visible);
+
+        lv_tick_inc(800);
+        overlay.Show(*Parse("rect 0000FF 0 0 320 240"), 2);
+        lv_tick_inc(300);
+        lv_timer_handler();
+        assert(lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN) && pixels[120][160] == 0x001f);
+        lv_tick_inc(1700);
+        lv_timer_handler();
+        assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
+
+        overlay.Show(*Parse("circle FFC24A 160 120 5"), 10);
+        lv_obj_send_event(panel, LV_EVENT_CLICKED, nullptr);
+        assert(lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN));
+        assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
+    }
+    lv_display_delete(display);
+    lv_deinit();
+}

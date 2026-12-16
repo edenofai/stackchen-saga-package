@@ -269,6 +269,7 @@ void StackChanAvatarDisplay::SetupUI()
         }
     });
 
+    drawing_.Setup(avatar->getPanel()->get());
     stackchan.attachAvatar(std::move(avatar));
     stackchan.addModifier(std::make_unique<HeadPetModifier>());
     stackchan.addModifier(std::make_unique<ImuEventModifier>());
@@ -284,6 +285,26 @@ void StackChanAvatarDisplay::SetupUI()
     idle_motion_level_ = config.idleRandomMovementLevel;
 
     ESP_LOGI(TAG, "Avatar created and started");
+}
+
+bool StackChanAvatarDisplay::ShowDrawing(std::string_view source, int seconds)
+{
+    if (seconds == 0 && source.empty()) {
+        DisplayLockGuard lock(this);
+        if (!lock) return false;
+        drawing_.Dismiss();
+        return true;
+    }
+    if (seconds < 1 || seconds > 30) return false;
+    auto scene = show::Parse(source);
+    if (!scene) return false;
+
+    DisplayLockGuard lock(this);
+    if (!lock || !setup_ui_called_ || is_sleeping_) return false;
+    const auto state = Application::GetInstance().GetDeviceState();
+    if (state != kDeviceStateSpeaking && state != kDeviceStateListening) return false;
+    drawing_.Show(std::move(*scene), seconds);
+    return true;
 }
 
 void StackChanAvatarDisplay::LvglLock()
@@ -366,6 +387,7 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
     } else if (strcmp(emotion, "tired") == 0) {
         avatar.setEmotion(Emotion::Tired);
     } else if (sleepy) {  // XiaoZhi's power-save sleep, not a mood: the eyes shut
+        drawing_.Dismiss();
         avatar.setEmotion(Emotion::Sleepy);
         avatar.setSpeech("Zzz…");
         SetIdleModifiers(false);
@@ -401,6 +423,7 @@ void StackChanAvatarDisplay::SetChatMessage(const char* role, const char* conten
     DisplayLockGuard lock(this);
 
     if (strcmp(role, "system") == 0) {
+        if (content && *content) drawing_.Dismiss();
         stackchan.avatar().setSpeech(content);
     } else if (strcmp(role, "assistant") == 0) {
         stackchan.avatar().setSpeech(content);
@@ -435,6 +458,7 @@ void StackChanAvatarDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image)
         return;
     }
 
+    drawing_.Dismiss();
     preview_image_cached_ = std::move(image);
     auto img_dsc          = preview_image_cached_->image_dsc();
     // Set image source and show preview image
@@ -517,6 +541,9 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
         is_sleeping_ = false;
     }
     const bool is_idle = strcmp(status, Lang::Strings::STANDBY) == 0;
+    if (is_idle || Application::GetInstance().GetDeviceState() == kDeviceStateNotifying) {
+        drawing_.Dismiss();
+    }
     if (speaking && avatar.getEmotion() == Emotion::Sleepy) {
         // Notifications can go directly from standby to speaking without a listening state.
         avatar.setEmotion(Emotion::Neutral);

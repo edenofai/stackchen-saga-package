@@ -20,7 +20,7 @@ The firmware handles Adam’s face and movements. The bridge on your computer ha
 - **Local speech models on Apple Silicon.** Runs Qwen3-ASR (`0.6B` or `1.7B`) for speech recognition and either Kokoro (fast, six-language voices) or Fish Audio S2 Pro (expressive synthesis with optional voice cloning from `models/voices/`), with in-browser voice previews. Kokoro supplies its own lip-sync timings. For English Fish Audio replies, Charsiu Tiny runs locally on MLX and matches speech sounds to the generated audio.
 - **Speaker recognition and people memory.** Uses ECAPA-TDNN voiceprints to recognize who’s speaking and recall the notes you keep about them. Samples record through the robot’s microphone, and the bridge saves only the voiceprints in `people.sqlite`.
 - **Persistent conversation memory.** Saves per-robot history in `memory.sqlite` across reconnects and bridge restarts, resumes if you return within five minutes, and summarizes older turns once a conversation grows long so replies stay quick.
-- **Robot behavior and optional tools.** Adam can show emotions and go to sleep by default, and turn his head and gesture when the firmware supports it. Enable or disable camera photos and live web search independently.
+- **Robot behavior and optional tools.** Adam can show emotions and go to sleep by default, and turn his head and gesture when the firmware supports it. On supported firmware, Adam can draw on his screen while he talks. You can switch drawings, camera photos and live web search on or off independently.
 - **Built-in web admin console.** Open `/admin` to monitor robot connection, battery, Wi-Fi, and live logs; edit prompts and inspect the assembled system prompt and tools; manage people and record voices; and tune servers, models, voices, speech bubbles, and tools live.
 
 ### The firmware
@@ -94,6 +94,14 @@ The console remembers your model and **Reasoning** level for each provider. For 
 > [!NOTE]
 > Cloud providers receive conversation history, prompts including people’s notes, tool results, and any photos Adam takes. Microphone audio stays on your Mac.
 
+#### Drawings on Adam’s screen
+
+Try “Draw the solar system and explain it” or “Show me a bar chart of 3, 8 and 5 without speaking.” With **Settings → Tools → Show** enabled, Adam can also choose a drawing when it helps explain an answer. The drawing replaces his face for 10 seconds by default. Tap it to dismiss it without interrupting speech. A new drawing replaces the previous one.
+
+Use the bridge and [firmware](firmware/README.md) from this checkout. After updating, run `uv sync --locked --python 3.14` and restart the bridge. Older robots that don’t advertise `self.screen.show` continue to work without drawings.
+
+The Mac runs each short Lua drawing in a separate process with a restricted environment and limits on memory, time and instructions. Only drawing commands go to the robot. The [drawing API](src/stackchan/tools/show.py) supports rectangles, circles, rings, lines and short labels on a black 320 × 240 screen. Labels use the built-in Montserrat fonts, so some languages and emoji may be missing.
+
 #### Web search
 
 Under **Settings → Tools → Web search**, enable search and choose DuckDuckGo or Tavily. DuckDuckGo works without a key. Tavily requires `TAVILY_API_KEY` in `.env`.
@@ -139,7 +147,7 @@ The bridge serves a console at `http://127.0.0.1:12800/admin` (printed at startu
 - **Settings** edits `settings.json` (you can also edit it by hand with `settings.schema.json` in VS Code and restart). Saved settings apply from the next conversation; server address and speech model changes apply on restart.
   - **Speech:** Choose Qwen3-ASR (`0.6B` or `1.7B`) and either **Kokoro** ([voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)) for per-language voices or **Fish Audio S2 Pro**. For Fish voice cloning, put a matching recording and UTF-8 transcript in `models/voices/` (such as `sample.wav` and `sample.txt`), reload Settings, and select it under **Voice**. Click **Test** beside any voice dropdown to preview a sample in the browser; the bridge unloads the active TTS model first so only one stays loaded in `mlx-audio`. You can also toggle the on-screen speech bubble here.
   - **Fish lip-sync.** The bridge loads Charsiu Tiny automatically when it starts with Fish Audio selected. It smooths brief dips between mouth shapes during English speech. Adam’s mouth follows speech volume for other languages, or if Charsiu can’t load or align the audio.
-  - **Tools:** Switch **Take photo** and **Web search** on or off and choose DuckDuckGo or Tavily.
+  - **Tools:** Switch **Show**, **Take photo** and **Web search** on or off and choose DuckDuckGo or Tavily.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from another path. [Settings](settings.json) · [Prompts](prompts/)
 

@@ -31,6 +31,7 @@
     "show_speech_bubble": false
   },
   "tools": {
+    "show": true,
     "take_photo": true,
     "search_web": true,
     "search_provider": "tavily"

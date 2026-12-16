@@ -182,6 +182,12 @@
     "Tools": {
       "additionalProperties": false,
       "properties": {
+        "show": {
+          "default": true,
+          "description": "Let Adam draw temporary diagrams and labels on supported screens.",
+          "title": "Show",
+          "type": "boolean"
+        },
         "take_photo": {
           "default": true,
           "description": "Capture a photo with StackChan's camera.",

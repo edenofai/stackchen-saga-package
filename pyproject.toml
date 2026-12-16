@@ -28,6 +28,7 @@ dependencies = [
     "langchain-tavily>=0.2.18",
     "langchain-community>=0.4.2",
     "ddgs>=9.16.1",
+    "lupa>=2.6,<3",
 ]
 
 [project.scripts]

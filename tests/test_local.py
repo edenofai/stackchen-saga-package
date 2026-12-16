@@ -220,6 +220,41 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             if event == {**event, "type": "tts", "state": "stop"}:
                 return events, frames
 
+    async def test_show_during_spoken_reply(self):
+        async def acknowledge(payload):
+            return {"content": [{"type": "text", "text": "true"}]}
+
+        async with asyncio.timeout(10):
+            device, _ = await self.connect([tools.SHOW])
+            self.replies = [sse(call("show", {"code": "lv.circle(160,120,50)", "duration": 7}),
+                                call("speak", {"text": "A circle."}, index=1), finish="tool_calls")]
+            await self.say(device, "Show me a circle.")
+            events, frames = await self.reply(device, acknowledge)
+            self.assertEqual(self.rpcs, [{"name": tools.SHOW, "arguments": {
+                "scene": "circle FFC24A 160 120 50", "duration": 7}}])
+            self.assertIn(("mcp", None), events)
+            self.assertGreater(frames, 0)
+            self.assertEqual(self.speech.spoken, [("A circle.", "english")])
+            await device.close()
+
+    async def test_silent_show_and_abort(self):
+        async with asyncio.timeout(10):
+            device, _ = await self.connect([tools.SHOW])
+            self.replies = [sse(call("show", {"code": "lv.label('Hi',30,60)"}),
+                                call("stay_quiet", {}, index=1), finish="tool_calls"),
+                            sse({"content": "Hi."})]
+            await self.say(device, "Show Hi silently.")
+            request = (await device.receive_json())["payload"]
+            self.assertEqual(request["params"], {"name": tools.SHOW, "arguments": {
+                "scene": "label FFC24A 30 60 20 Hi", "duration": 10}})
+            await device.send_json({"type": "mcp", "payload": {"id": request["id"], "result": {
+                "content": [{"type": "text", "text": "true"}]}}})
+            await device.send_json({"type": "abort"})
+            clear = (await device.receive_json())["payload"]
+            self.assertEqual(clear["params"], {"name": tools.SHOW, "arguments": {"scene": "", "duration": 0}})
+            self.assertEqual(self.speech.spoken, [])
+            await device.close()
+
     async def test_tools_streamed_speech_and_memory(self):
         clock = self.enterContext(mock.patch("stackchan.device.datetime"))
         clock.now.return_value = datetime(2026, 12, 9, 16, tzinfo=timezone.utc)

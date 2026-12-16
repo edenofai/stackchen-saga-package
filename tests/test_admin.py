@@ -143,7 +143,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(preview), {"system", "tools"})
         self.assertEqual(preview["system"], self.prompts["personality"])
         self.assertEqual([tool["name"] for tool in preview["tools"]],
-                         ["express", "sleep", "search_web", "turn_head", "take_photo", "speak", "stay_quiet"])
+                         ["express", "sleep", "search_web", "turn_head", "take_photo", "show", "speak", "stay_quiet"])
         self.assertTrue(all(tool["description"].strip() for tool in preview["tools"]))
         self.running.tools = self.running.tools.model_copy(update={"search_web": False})
         _, quiet, _ = await self.api("GET", path)
@@ -308,7 +308,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
     async def test_tools_setting_updates_preview_without_restart(self):
         path = "/admin/api/settings"
         _, body, tag = await self.api("GET", path)
-        self.assertEqual(set(body["data"]["tools"]), {"take_photo", "search_web", "search_provider"})
+        self.assertEqual(set(body["data"]["tools"]), {"show", "take_photo", "search_web", "search_provider"})
         body["data"]["tools"]["take_photo"] = False
         status, _, _ = await self.api("PUT", path, {"data": body["data"]}, tag)
         self.assertEqual(status, 200)
@@ -320,7 +320,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         status, preview, _ = await self.api("GET", "/admin/api/preview")
         self.assertEqual(status, 200)
         self.assertEqual([tool["name"] for tool in preview["tools"]],
-                         ["express", "sleep", "search_web", "turn_head", "speak", "stay_quiet"])
+                         ["express", "sleep", "search_web", "turn_head", "show", "speak", "stay_quiet"])
         expression = preview["tools"][0]["parameters"]["properties"]
         self.assertEqual(set(expression), {"emotion", "gesture"})
         self.assertIn("happy", expression["emotion"]["enum"])
@@ -329,7 +329,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.api("PUT", path, {"data": after["data"]}, tag))[0], 200)
         _, preview, _ = await self.api("GET", "/admin/api/preview")
         self.assertEqual([tool["name"] for tool in preview["tools"]],
-                         ["express", "sleep", "turn_head", "speak", "stay_quiet"])
+                         ["express", "sleep", "turn_head", "show", "speak", "stay_quiet"])
         expression = preview["tools"][0]["parameters"]["properties"]
         self.assertEqual(set(expression), {"emotion", "gesture"})
         self.assertEqual(expression["gesture"]["enum"], ["nod", "shake_head"])

@@ -106,7 +106,7 @@ class SettingsTest(unittest.TestCase):
         old = json.loads(file.read_text(encoding="utf-8"))
         old["tools"].update(show_emotion=False, gestures=False, look=False, sleep=False, search_web=False)
         file.write_text(json.dumps(old), encoding="utf-8")
-        expected = {"take_photo": True, "search_web": False, "search_provider": old["tools"]["search_provider"]}
+        expected = {"show": True, "take_photo": True, "search_web": False, "search_provider": old["tools"]["search_provider"]}
         self.assertEqual(load(file).tools.model_dump(), expected)
         store = SettingsFile(file)
         data, tag = store.read()
@@ -233,7 +233,7 @@ class SettingsTest(unittest.TestCase):
         del data["tools"]
         loaded = config.validate(data)
         self.assertEqual(loaded.tools.model_dump(), {
-            "take_photo": True, "search_web": True, "search_provider": "duckduckgo",
+            "show": True, "take_photo": True, "search_web": True, "search_provider": "duckduckgo",
         })
         with self.assertRaises(Invalid):
             config.validate({**data, "tools": {"take_photo": "yes"}})

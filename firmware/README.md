@@ -23,13 +23,17 @@ Back up the flash and identify the active OTA slot. Write the verified `build/st
 
 ## Run the firmware tests
 
-After fetching dependencies, run the gesture, motion math, lip-sync, and battery tests on your computer.
+After fetching dependencies, run the gesture, motion math, lip-sync, battery and drawing parser tests on your computer.
 
 ```sh
 cmake -S tests -B build/host-tests
 cmake --build build/host-tests
 ctest --test-dir build/host-tests --output-on-failure
 ```
+
+To exercise native drawing, tap dismissal, replacement and expiry with a simulated display, add `-DSTACKCHAN_LVGL_DIR="$PWD/managed_components/lvgl__lvgl"` to the first CMake command after configuring ESP-IDF.
+
+For a hardware check, ask Adam to draw a chart while speaking and nodding. Check that the voice stays continuous, the head moves smoothly, tapping the chart restores the face without stopping speech, and an untouched chart expires. Repeat with a silent drawing, then disconnect the bridge and check that the face returns.
 
 The host build also renders the Saga face at the LCD’s native 320 × 240 resolution. For example, from `firmware/`:
 
