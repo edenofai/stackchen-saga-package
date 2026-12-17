@@ -73,21 +73,25 @@ bool ParseCommand(std::string_view kind, std::string_view line, Command& cmd)
     return line.empty();
 }
 
-bool ParseProp(std::string_view token, Kind target_kind, AnimProp& prop, int& low, int& high)
+struct Property {
+    AnimProp prop;
+    int low;
+    int high;
+};
+
+std::optional<Property> ParseProp(std::string_view token, Kind kind)
 {
-    if (token == "x") { prop = AnimProp::X; low = -kScreenWidth; high = 2 * kScreenWidth - 1; return true; }
-    if (token == "y") { prop = AnimProp::Y; low = -kScreenHeight; high = 2 * kScreenHeight - 1; return true; }
-    if (token == "w" && target_kind == Kind::Rect) { prop = AnimProp::W; low = 1; high = kScreenWidth; return true; }
-    if (token == "h" && target_kind == Kind::Rect) { prop = AnimProp::H; low = 1; high = kScreenHeight; return true; }
-    if (token == "radius" && (target_kind == Kind::Circle || target_kind == Kind::Ring)) {
-        prop = AnimProp::Radius; low = 1; high = kMaxRadius; return true;
+    if (token == "x" || (token == "x2" && kind == Kind::Line)) {
+        return Property{token == "x" ? AnimProp::X : AnimProp::X2, -kScreenWidth, 2 * kScreenWidth - 1};
     }
-    if (token == "width" && (target_kind == Kind::Ring || target_kind == Kind::Line)) {
-        prop = AnimProp::Stroke; low = 1; high = kMaxStroke; return true;
+    if (token == "y" || (token == "y2" && kind == Kind::Line)) {
+        return Property{token == "y" ? AnimProp::Y : AnimProp::Y2, -kScreenHeight, 2 * kScreenHeight - 1};
     }
-    if (token == "x2" && target_kind == Kind::Line) { prop = AnimProp::X2; low = -kScreenWidth; high = 2 * kScreenWidth - 1; return true; }
-    if (token == "y2" && target_kind == Kind::Line) { prop = AnimProp::Y2; low = -kScreenHeight; high = 2 * kScreenHeight - 1; return true; }
-    return false;
+    if (token == "w" && kind == Kind::Rect) return Property{AnimProp::W, 1, kScreenWidth};
+    if (token == "h" && kind == Kind::Rect) return Property{AnimProp::H, 1, kScreenHeight};
+    if (token == "radius" && (kind == Kind::Circle || kind == Kind::Ring)) return Property{AnimProp::Radius, 1, kMaxRadius};
+    if (token == "width" && (kind == Kind::Ring || kind == Kind::Line)) return Property{AnimProp::Stroke, 1, kMaxStroke};
+    return std::nullopt;
 }
 
 bool ParseEase(std::string_view token, AnimEase& out)
@@ -128,9 +132,11 @@ bool ParseAnimation(std::string_view kind, std::string_view line, const std::vec
     anim.target = static_cast<size_t>(target);
 
     if (kind == "anim") {
-        int low = 0, high = 0;
-        if (!ParseProp(Take(line, ' '), commands[anim.target].kind, anim.prop, low, high)) return false;
-        return Number(line, anim.from, low, high) && Number(line, anim.to, low, high) && ParseTiming(line, anim);
+        const auto property = ParseProp(Take(line, ' '), commands[anim.target].kind);
+        if (!property) return false;
+        anim.prop = property->prop;
+        return Number(line, anim.from, property->low, property->high) &&
+               Number(line, anim.to, property->low, property->high) && ParseTiming(line, anim);
     }
     anim.prop = AnimProp::Orbit;
     return Point(line, anim.cx, anim.cy) &&
@@ -160,7 +166,6 @@ std::optional<Scene> Parse(std::string_view source)
             if (!ParseCommand(kind, line, scene.commands.emplace_back())) return std::nullopt;
         }
     }
-    if (scene.commands.empty()) return std::nullopt;
     return scene;
 }
 

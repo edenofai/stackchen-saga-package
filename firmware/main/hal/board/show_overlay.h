@@ -27,6 +27,7 @@ private:
     void StartAnimations();
     void StopAnimations();
     static void ApplyAnim(void* var, int32_t value);
+    static void OnAnimStart(lv_anim_t* a);
 
     lv_obj_t* face_ = nullptr;
     lv_obj_t* panel_ = nullptr;

@@ -30,6 +30,8 @@ class ShowArgs(ToolArgs):
                     "lv.orbit(shape,cx,cy,r,from_deg,to_deg,ms,ease,mode,delay) orbits x,y (or line x2,y2) around cx,cy "
                     "(r 1–320, deg -3600..3600, 0°=right, clockwise); defaults ease='linear', mode='loop', delay=0. "
                     "Easing: linear, ease_in, ease_out, ease_in_out, overshoot, bounce. Mode: once, loop, pingpong. "
+                    "When animations share a property, a later start replaces the earlier animation. "
+                    "For equal delays the last declaration wins. An orbit controls both coordinates together. "
                     "Use radii 1–160 and single-line labels (≤96 UTF-8 bytes) with printable ASCII, ° or •. "
                     "Includes math, string.format, string.sub, string.upper, string.lower, string.len, "
                     "table.insert, table.concat, table.unpack, type and select.",

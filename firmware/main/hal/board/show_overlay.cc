@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "show_overlay.h"
 #include <algorithm>
-#include <cmath>
 #include <utility>
 
 namespace stackchan::show {
 namespace {
-
-constexpr float kDegToRad = 3.14159265f / 180.0f;
 
 const lv_font_t* Font(int size)
 {
@@ -19,7 +16,7 @@ const lv_font_t* Font(int size)
 lv_area_t Bounds(const Command& cmd)
 {
     if (cmd.kind == Kind::Line) {
-        const int pad = cmd.stroke + 1;
+        const int pad = cmd.stroke;
         return {std::min(cmd.x, cmd.x2) - pad, std::min(cmd.y, cmd.y2) - pad,
                 std::max(cmd.x, cmd.x2) + pad, std::max(cmd.y, cmd.y2) + pad};
     }
@@ -29,17 +26,15 @@ lv_area_t Bounds(const Command& cmd)
     if (cmd.kind == Kind::Rect) {
         return {cmd.x, cmd.y, cmd.x + cmd.width - 1, cmd.y + cmd.height - 1};
     }
-    const int r = cmd.radius + 1;
+    const int r = cmd.radius;
     return {cmd.x - r, cmd.y - r, cmd.x + r, cmd.y + r};
 }
 
-void Invalidate(lv_obj_t* panel, lv_area_t area)
+int OrbitOffset(int angle, int radius)
 {
-    area.x1 = std::max<int32_t>(0, area.x1);
-    area.y1 = std::max<int32_t>(0, area.y1);
-    area.x2 = std::min<int32_t>(kScreenWidth - 1, area.x2);
-    area.y2 = std::min<int32_t>(kScreenHeight - 1, area.y2);
-    if (area.x1 <= area.x2 && area.y1 <= area.y2) lv_obj_invalidate_area(panel, &area);
+    const int offset = lv_trigo_sin(angle) * radius;
+    constexpr int half = LV_TRIGO_SIN_MAX / 2;
+    return (offset + (offset < 0 ? -half : half)) / LV_TRIGO_SIN_MAX;
 }
 
 lv_anim_path_cb_t PathCb(AnimEase ease)
@@ -55,32 +50,29 @@ lv_anim_path_cb_t PathCb(AnimEase ease)
     return lv_anim_path_linear;
 }
 
-bool TouchesPosition(AnimProp prop)
-{
-    return prop == AnimProp::X || prop == AnimProp::Y || prop == AnimProp::X2 || prop == AnimProp::Y2 ||
-           prop == AnimProp::Orbit;
-}
-
-bool SameChannel(const Animation& a, const Animation& b)
+bool Overlaps(const Animation& a, const Animation& b, Kind kind)
 {
     if (a.target != b.target) return false;
-    return a.prop == b.prop || ((a.prop == AnimProp::Orbit || b.prop == AnimProp::Orbit) &&
-                                TouchesPosition(a.prop) && TouchesPosition(b.prop));
+    if (a.prop == b.prop) return true;
+    if (a.prop != AnimProp::Orbit && b.prop != AnimProp::Orbit) return false;
+    const auto prop = a.prop == AnimProp::Orbit ? b.prop : a.prop;
+    return kind == Kind::Line ? (prop == AnimProp::X2 || prop == AnimProp::Y2)
+                              : (prop == AnimProp::X || prop == AnimProp::Y);
 }
 
 void Draw(lv_layer_t* layer, const Command& cmd)
 {
+    const lv_area_t area = Bounds(cmd);
+    // Skip commands outside the current display buffer before allocating draw tasks.
+    const auto& buffer = layer->buf_area;
+    if (area.x1 > area.x2 || area.x2 < buffer.x1 || area.x1 > buffer.x2 ||
+        area.y2 < buffer.y1 || area.y1 > buffer.y2) return;
     const lv_color_t color = lv_color_hex(cmd.color);
-    const int x = cmd.x, y = cmd.y;
-    // StackChan flushes 20 rows at a time. Skip commands outside this strip
-    // before LVGL allocates a draw task for them.
-    const auto& strip = layer->buf_area;
     if (cmd.kind == Kind::Line) {
-        if (std::max(y, cmd.y2) + cmd.stroke < strip.y1 || std::min(y, cmd.y2) - cmd.stroke > strip.y2) return;
         lv_draw_line_dsc_t line;
         lv_draw_line_dsc_init(&line);
-        line.p1.x = x;
-        line.p1.y = y;
+        line.p1.x = cmd.x;
+        line.p1.y = cmd.y;
         line.p2.x = cmd.x2;
         line.p2.y = cmd.y2;
         line.color = color;
@@ -90,15 +82,11 @@ void Draw(lv_layer_t* layer, const Command& cmd)
     }
 
     if (cmd.kind == Kind::Label) {
-        if (x >= kScreenWidth) return;
-        const auto* font = Font(cmd.font_size);
-        const lv_area_t area{x, y, kScreenWidth - 1, y + font->line_height - 1};
-        if (area.y2 < strip.y1 || area.y1 > strip.y2) return;
         lv_draw_label_dsc_t label;
         lv_draw_label_dsc_init(&label);
         label.text = cmd.text.c_str();
         label.color = color;
-        label.font = font;
+        label.font = Font(cmd.font_size);
         label.flag = LV_TEXT_FLAG_EXPAND;
         lv_draw_label(layer, &label, &area);
         return;
@@ -108,10 +96,7 @@ void Draw(lv_layer_t* layer, const Command& cmd)
     lv_draw_rect_dsc_init(&rect);
     rect.bg_color = color;
     rect.bg_opa = LV_OPA_COVER;
-    lv_area_t area{x, y, x + cmd.width - 1, y + cmd.height - 1};
     if (cmd.kind != Kind::Rect) {
-        const int r = cmd.radius;
-        area = {x - r, y - r, x + r, y + r};
         rect.radius = LV_RADIUS_CIRCLE;
         if (cmd.kind == Kind::Ring) {
             rect.bg_opa = LV_OPA_TRANSP;
@@ -120,7 +105,7 @@ void Draw(lv_layer_t* layer, const Command& cmd)
             rect.border_opa = LV_OPA_COVER;
         }
     }
-    if (area.y2 >= strip.y1 && area.y1 <= strip.y2) lv_draw_rect(layer, &rect, &area);
+    lv_draw_rect(layer, &rect, &area);
 }
 
 }  // namespace
@@ -175,61 +160,80 @@ void Overlay::ApplyAnim(void* var, int32_t value)
         case AnimProp::X2:     assign(cmd.x2, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
         case AnimProp::Y2:     assign(cmd.y2, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
         case AnimProp::Orbit: {
-            const float rad = static_cast<float>(value) * kDegToRad;
-            const int nx = anim.cx + static_cast<int>(std::lround(std::cos(rad) * anim.orbit_r));
-            const int ny = anim.cy + static_cast<int>(std::lround(std::sin(rad) * anim.orbit_r));
+            const int nx = anim.cx + OrbitOffset(value + 90, anim.orbit_r);
+            const int ny = anim.cy + OrbitOffset(value, anim.orbit_r);
             assign(cmd.kind == Kind::Line ? cmd.x2 : cmd.x, nx);
             assign(cmd.kind == Kind::Line ? cmd.y2 : cmd.y, ny);
             break;
         }
     }
     if (!changed) return;
-    Invalidate(self->panel_, before);
-    Invalidate(self->panel_, Bounds(cmd));
+    if (before.x1 <= before.x2) lv_obj_invalidate_area(self->panel_, &before);
+    const auto after = Bounds(cmd);
+    if (after.x1 <= after.x2) lv_obj_invalidate_area(self->panel_, &after);
+}
+
+void Overlay::OnAnimStart(lv_anim_t* a)
+{
+    const auto& run = *static_cast<RunningAnim*>(a->var);
+    auto& self = *run.overlay;
+    const auto& anim = self.scene_.animations[run.index];
+    const auto kind = self.scene_.commands[anim.target].kind;
+
+    // A later start takes over the affected properties for the rest of the scene.
+    for (size_t i = 0; i < run.index; ++i) {
+        if (Overlaps(self.scene_.animations[i], anim, kind)) lv_anim_delete(&self.running_[i], ApplyAnim);
+    }
+    // LVGL calls the start callback again on repeats and reversals.
+    lv_anim_set_start_cb(a, nullptr);
 }
 
 void Overlay::StartAnimations()
 {
-    if (scene_.animations.empty()) return;
-    // Fixed storage gives each lv_anim a distinct, stable var pointer until StopAnimations().
-    running_.resize(scene_.animations.size());
-    for (size_t i = 0; i < scene_.animations.size(); ++i) {
-        const auto& anim = scene_.animations[i];
+    auto& animations = scene_.animations;
+    std::stable_sort(animations.begin(), animations.end(), [](const Animation& a, const Animation& b) {
+        return a.delay_ms < b.delay_ms;
+    });
+    // LVGL retains each entry's address until its animation is deleted.
+    running_.resize(animations.size());
+    for (size_t i = 0; i < animations.size(); ++i) {
         running_[i] = {this, i};
-
-        bool early = true;
-        for (size_t j = 0; j < scene_.animations.size(); ++j) {
-            if (j == i) continue;
-            const auto& other = scene_.animations[j];
-            if (SameChannel(anim, other) &&
-                (other.delay_ms < anim.delay_ms || (other.delay_ms == anim.delay_ms && j < i))) {
-                early = false;
-                break;
-            }
+        const auto& anim = animations[i];
+        const auto kind = scene_.commands[anim.target].kind;
+        // Show the first animation's starting value during its delay.
+        if (anim.delay_ms == 0 || std::none_of(animations.begin(), animations.begin() + i, [&](const Animation& other) {
+                return Overlaps(other, anim, kind);
+            })) {
+            ApplyAnim(&running_[i], anim.from);
         }
+    }
 
+    // LVGL inserts at the head. Register in reverse so a single tick processes starts in order.
+    for (auto it = running_.rbegin(); it != running_.rend(); ++it) {
+        const auto& anim = animations[it->index];
         lv_anim_t a;
         lv_anim_init(&a);
-        lv_anim_set_var(&a, &running_[i]);
+        lv_anim_set_var(&a, &*it);
         lv_anim_set_exec_cb(&a, ApplyAnim);
+        lv_anim_set_start_cb(&a, OnAnimStart);
         lv_anim_set_values(&a, anim.from, anim.to);
         lv_anim_set_duration(&a, anim.duration_ms);
-        if (anim.delay_ms > 0) lv_anim_set_delay(&a, anim.delay_ms);
+        lv_anim_set_delay(&a, anim.delay_ms);
         lv_anim_set_path_cb(&a, PathCb(anim.ease));
-        if (anim.mode == AnimMode::Loop) {
+        if (anim.mode != AnimMode::Once) {
             lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-        } else if (anim.mode == AnimMode::PingPong) {
-            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+        }
+        if (anim.mode == AnimMode::PingPong) {
             lv_anim_set_reverse_duration(&a, anim.duration_ms);
         }
-        lv_anim_set_early_apply(&a, early);
+        lv_anim_set_early_apply(&a, false);
         lv_anim_start(&a);
     }
 }
 
 void Overlay::StopAnimations()
 {
-    for (auto& run : running_) lv_anim_delete(&run, nullptr);
+    for (auto& run : running_) lv_anim_delete(&run, ApplyAnim);
     running_.clear();
 }
 

@@ -98,6 +98,25 @@ int main()
         advance(250);
         assert(pixels[120][200] == 0x07e0);
 
+        // A delayed animation replaces a running loop even when declared first.
+        overlay.Show(*Parse("circle 00FF00 100 120 6\n"
+                            "anim 0 x 200 200 100 linear once 100\n"
+                            "anim 0 x 20 120 400 linear loop 0"), 5);
+        lv_refr_now(display);
+        assert(pixels[120][20] == 0x07e0 && pixels[120][200] == 0);
+        advance(300);
+        assert(pixels[120][200] == 0x07e0);
+        assert(lv_anim_count_running() == 0);
+
+        // The line's anchor can animate independently of its orbiting endpoint.
+        overlay.Show(*Parse("line FFFFFF 20 120 100 120 2\n"
+                            "orbit 0 160 120 40 0 180 400 linear once 0\n"
+                            "anim 0 x 80 120 100 linear once 100"), 5);
+        lv_refr_now(display);
+        assert(pixels[120][35] == 0 && pixels[120][90] == 0xffff);
+        advance(200);
+        assert(pixels[143][143] == 0xffff);
+
         // Orbit moves a circle's center and a line's endpoint, and overshoot clamps safely.
         overlay.Show(*Parse("circle 00FF00 160 120 6\nline FFFFFF 160 120 220 120 2\n"
                             "orbit 0 160 120 60 0 180 400 linear loop 0\n"

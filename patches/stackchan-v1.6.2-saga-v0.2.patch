@@ -384,20 +384,17 @@ index aab08f04d2c47bb8e4ebcf9543fad43c43975591..0a266bbbba7aebc5e27f03867685b4a5
  uint8_t board_get_backlight_brightness();
 diff --git a/firmware/main/hal/board/show_overlay.cc b/firmware/main/hal/board/show_overlay.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2cbe703dd4
+index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb0389eba9
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.cc
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,272 @@
 +// SPDX-License-Identifier: MIT
 +#include "show_overlay.h"
 +#include <algorithm>
-+#include <cmath>
 +#include <utility>
 +
 +namespace stackchan::show {
 +namespace {
-+
-+constexpr float kDegToRad = 3.14159265f / 180.0f;
 +
 +const lv_font_t* Font(int size)
 +{
@@ -409,7 +406,7 @@ index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2c
 +lv_area_t Bounds(const Command& cmd)
 +{
 +    if (cmd.kind == Kind::Line) {
-+        const int pad = cmd.stroke + 1;
++        const int pad = cmd.stroke;
 +        return {std::min(cmd.x, cmd.x2) - pad, std::min(cmd.y, cmd.y2) - pad,
 +                std::max(cmd.x, cmd.x2) + pad, std::max(cmd.y, cmd.y2) + pad};
 +    }
@@ -419,17 +416,15 @@ index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2c
 +    if (cmd.kind == Kind::Rect) {
 +        return {cmd.x, cmd.y, cmd.x + cmd.width - 1, cmd.y + cmd.height - 1};
 +    }
-+    const int r = cmd.radius + 1;
++    const int r = cmd.radius;
 +    return {cmd.x - r, cmd.y - r, cmd.x + r, cmd.y + r};
 +}
 +
-+void Invalidate(lv_obj_t* panel, lv_area_t area)
++int OrbitOffset(int angle, int radius)
 +{
-+    area.x1 = std::max<int32_t>(0, area.x1);
-+    area.y1 = std::max<int32_t>(0, area.y1);
-+    area.x2 = std::min<int32_t>(kScreenWidth - 1, area.x2);
-+    area.y2 = std::min<int32_t>(kScreenHeight - 1, area.y2);
-+    if (area.x1 <= area.x2 && area.y1 <= area.y2) lv_obj_invalidate_area(panel, &area);
++    const int offset = lv_trigo_sin(angle) * radius;
++    constexpr int half = LV_TRIGO_SIN_MAX / 2;
++    return (offset + (offset < 0 ? -half : half)) / LV_TRIGO_SIN_MAX;
 +}
 +
 +lv_anim_path_cb_t PathCb(AnimEase ease)
@@ -445,32 +440,29 @@ index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2c
 +    return lv_anim_path_linear;
 +}
 +
-+bool TouchesPosition(AnimProp prop)
-+{
-+    return prop == AnimProp::X || prop == AnimProp::Y || prop == AnimProp::X2 || prop == AnimProp::Y2 ||
-+           prop == AnimProp::Orbit;
-+}
-+
-+bool SameChannel(const Animation& a, const Animation& b)
++bool Overlaps(const Animation& a, const Animation& b, Kind kind)
 +{
 +    if (a.target != b.target) return false;
-+    return a.prop == b.prop || ((a.prop == AnimProp::Orbit || b.prop == AnimProp::Orbit) &&
-+                                TouchesPosition(a.prop) && TouchesPosition(b.prop));
++    if (a.prop == b.prop) return true;
++    if (a.prop != AnimProp::Orbit && b.prop != AnimProp::Orbit) return false;
++    const auto prop = a.prop == AnimProp::Orbit ? b.prop : a.prop;
++    return kind == Kind::Line ? (prop == AnimProp::X2 || prop == AnimProp::Y2)
++                              : (prop == AnimProp::X || prop == AnimProp::Y);
 +}
 +
 +void Draw(lv_layer_t* layer, const Command& cmd)
 +{
++    const lv_area_t area = Bounds(cmd);
++    // Skip commands outside the current display buffer before allocating draw tasks.
++    const auto& buffer = layer->buf_area;
++    if (area.x1 > area.x2 || area.x2 < buffer.x1 || area.x1 > buffer.x2 ||
++        area.y2 < buffer.y1 || area.y1 > buffer.y2) return;
 +    const lv_color_t color = lv_color_hex(cmd.color);
-+    const int x = cmd.x, y = cmd.y;
-+    // StackChan flushes 20 rows at a time. Skip commands outside this strip
-+    // before LVGL allocates a draw task for them.
-+    const auto& strip = layer->buf_area;
 +    if (cmd.kind == Kind::Line) {
-+        if (std::max(y, cmd.y2) + cmd.stroke < strip.y1 || std::min(y, cmd.y2) - cmd.stroke > strip.y2) return;
 +        lv_draw_line_dsc_t line;
 +        lv_draw_line_dsc_init(&line);
-+        line.p1.x = x;
-+        line.p1.y = y;
++        line.p1.x = cmd.x;
++        line.p1.y = cmd.y;
 +        line.p2.x = cmd.x2;
 +        line.p2.y = cmd.y2;
 +        line.color = color;
@@ -480,15 +472,11 @@ index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2c
 +    }
 +
 +    if (cmd.kind == Kind::Label) {
-+        if (x >= kScreenWidth) return;
-+        const auto* font = Font(cmd.font_size);
-+        const lv_area_t area{x, y, kScreenWidth - 1, y + font->line_height - 1};
-+        if (area.y2 < strip.y1 || area.y1 > strip.y2) return;
 +        lv_draw_label_dsc_t label;
 +        lv_draw_label_dsc_init(&label);
 +        label.text = cmd.text.c_str();
 +        label.color = color;
-+        label.font = font;
++        label.font = Font(cmd.font_size);
 +        label.flag = LV_TEXT_FLAG_EXPAND;
 +        lv_draw_label(layer, &label, &area);
 +        return;
@@ -498,10 +486,7 @@ index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2c
 +    lv_draw_rect_dsc_init(&rect);
 +    rect.bg_color = color;
 +    rect.bg_opa = LV_OPA_COVER;
-+    lv_area_t area{x, y, x + cmd.width - 1, y + cmd.height - 1};
 +    if (cmd.kind != Kind::Rect) {
-+        const int r = cmd.radius;
-+        area = {x - r, y - r, x + r, y + r};
 +        rect.radius = LV_RADIUS_CIRCLE;
 +        if (cmd.kind == Kind::Ring) {
 +            rect.bg_opa = LV_OPA_TRANSP;
@@ -510,7 +495,7 @@ index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2c
 +            rect.border_opa = LV_OPA_COVER;
 +        }
 +    }
-+    if (area.y2 >= strip.y1 && area.y1 <= strip.y2) lv_draw_rect(layer, &rect, &area);
++    lv_draw_rect(layer, &rect, &area);
 +}
 +
 +}  // namespace
@@ -565,61 +550,80 @@ index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2c
 +        case AnimProp::X2:     assign(cmd.x2, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
 +        case AnimProp::Y2:     assign(cmd.y2, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
 +        case AnimProp::Orbit: {
-+            const float rad = static_cast<float>(value) * kDegToRad;
-+            const int nx = anim.cx + static_cast<int>(std::lround(std::cos(rad) * anim.orbit_r));
-+            const int ny = anim.cy + static_cast<int>(std::lround(std::sin(rad) * anim.orbit_r));
++            const int nx = anim.cx + OrbitOffset(value + 90, anim.orbit_r);
++            const int ny = anim.cy + OrbitOffset(value, anim.orbit_r);
 +            assign(cmd.kind == Kind::Line ? cmd.x2 : cmd.x, nx);
 +            assign(cmd.kind == Kind::Line ? cmd.y2 : cmd.y, ny);
 +            break;
 +        }
 +    }
 +    if (!changed) return;
-+    Invalidate(self->panel_, before);
-+    Invalidate(self->panel_, Bounds(cmd));
++    if (before.x1 <= before.x2) lv_obj_invalidate_area(self->panel_, &before);
++    const auto after = Bounds(cmd);
++    if (after.x1 <= after.x2) lv_obj_invalidate_area(self->panel_, &after);
++}
++
++void Overlay::OnAnimStart(lv_anim_t* a)
++{
++    const auto& run = *static_cast<RunningAnim*>(a->var);
++    auto& self = *run.overlay;
++    const auto& anim = self.scene_.animations[run.index];
++    const auto kind = self.scene_.commands[anim.target].kind;
++
++    // A later start takes over the affected properties for the rest of the scene.
++    for (size_t i = 0; i < run.index; ++i) {
++        if (Overlaps(self.scene_.animations[i], anim, kind)) lv_anim_delete(&self.running_[i], ApplyAnim);
++    }
++    // LVGL calls the start callback again on repeats and reversals.
++    lv_anim_set_start_cb(a, nullptr);
 +}
 +
 +void Overlay::StartAnimations()
 +{
-+    if (scene_.animations.empty()) return;
-+    // Fixed storage gives each lv_anim a distinct, stable var pointer until StopAnimations().
-+    running_.resize(scene_.animations.size());
-+    for (size_t i = 0; i < scene_.animations.size(); ++i) {
-+        const auto& anim = scene_.animations[i];
++    auto& animations = scene_.animations;
++    std::stable_sort(animations.begin(), animations.end(), [](const Animation& a, const Animation& b) {
++        return a.delay_ms < b.delay_ms;
++    });
++    // LVGL retains each entry's address until its animation is deleted.
++    running_.resize(animations.size());
++    for (size_t i = 0; i < animations.size(); ++i) {
 +        running_[i] = {this, i};
-+
-+        bool early = true;
-+        for (size_t j = 0; j < scene_.animations.size(); ++j) {
-+            if (j == i) continue;
-+            const auto& other = scene_.animations[j];
-+            if (SameChannel(anim, other) &&
-+                (other.delay_ms < anim.delay_ms || (other.delay_ms == anim.delay_ms && j < i))) {
-+                early = false;
-+                break;
-+            }
++        const auto& anim = animations[i];
++        const auto kind = scene_.commands[anim.target].kind;
++        // Show the first animation's starting value during its delay.
++        if (anim.delay_ms == 0 || std::none_of(animations.begin(), animations.begin() + i, [&](const Animation& other) {
++                return Overlaps(other, anim, kind);
++            })) {
++            ApplyAnim(&running_[i], anim.from);
 +        }
++    }
 +
++    // LVGL inserts at the head. Register in reverse so a single tick processes starts in order.
++    for (auto it = running_.rbegin(); it != running_.rend(); ++it) {
++        const auto& anim = animations[it->index];
 +        lv_anim_t a;
 +        lv_anim_init(&a);
-+        lv_anim_set_var(&a, &running_[i]);
++        lv_anim_set_var(&a, &*it);
 +        lv_anim_set_exec_cb(&a, ApplyAnim);
++        lv_anim_set_start_cb(&a, OnAnimStart);
 +        lv_anim_set_values(&a, anim.from, anim.to);
 +        lv_anim_set_duration(&a, anim.duration_ms);
-+        if (anim.delay_ms > 0) lv_anim_set_delay(&a, anim.delay_ms);
++        lv_anim_set_delay(&a, anim.delay_ms);
 +        lv_anim_set_path_cb(&a, PathCb(anim.ease));
-+        if (anim.mode == AnimMode::Loop) {
++        if (anim.mode != AnimMode::Once) {
 +            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-+        } else if (anim.mode == AnimMode::PingPong) {
-+            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
++        }
++        if (anim.mode == AnimMode::PingPong) {
 +            lv_anim_set_reverse_duration(&a, anim.duration_ms);
 +        }
-+        lv_anim_set_early_apply(&a, early);
++        lv_anim_set_early_apply(&a, false);
 +        lv_anim_start(&a);
 +    }
 +}
 +
 +void Overlay::StopAnimations()
 +{
-+    for (auto& run : running_) lv_anim_delete(&run, nullptr);
++    for (auto& run : running_) lv_anim_delete(&run, ApplyAnim);
 +    running_.clear();
 +}
 +
@@ -658,10 +662,10 @@ index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2c
 +}  // namespace stackchan::show
 diff --git a/firmware/main/hal/board/show_overlay.h b/firmware/main/hal/board/show_overlay.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8f2b1d986ceccdc2751f0caefea19b6feb1a85e
+index 0000000000000000000000000000000000000000..08443f245bb6a3d6227d9c884113492d72b0f4d1
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,39 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +
@@ -691,6 +695,7 @@ index 0000000000000000000000000000000000000000..d8f2b1d986ceccdc2751f0caefea19b6
 +    void StartAnimations();
 +    void StopAnimations();
 +    static void ApplyAnim(void* var, int32_t value);
++    static void OnAnimStart(lv_anim_t* a);
 +
 +    lv_obj_t* face_ = nullptr;
 +    lv_obj_t* panel_ = nullptr;
@@ -3783,10 +3788,10 @@ index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47
  }  // namespace stackchan::motion
 diff --git a/firmware/main/stackchan/show/scene.cpp b/firmware/main/stackchan/show/scene.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9bb703565b78140d24a8357ad63518c7860c930d
+index 0000000000000000000000000000000000000000..f5da04052881e50fc54cfea7bc2892fc08424e3c
 --- /dev/null
 +++ b/firmware/main/stackchan/show/scene.cpp
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,172 @@
 +// SPDX-License-Identifier: MIT
 +#include "scene.h"
 +#include <algorithm>
@@ -3862,21 +3867,25 @@ index 0000000000000000000000000000000000000000..9bb703565b78140d24a8357ad63518c7
 +    return line.empty();
 +}
 +
-+bool ParseProp(std::string_view token, Kind target_kind, AnimProp& prop, int& low, int& high)
++struct Property {
++    AnimProp prop;
++    int low;
++    int high;
++};
++
++std::optional<Property> ParseProp(std::string_view token, Kind kind)
 +{
-+    if (token == "x") { prop = AnimProp::X; low = -kScreenWidth; high = 2 * kScreenWidth - 1; return true; }
-+    if (token == "y") { prop = AnimProp::Y; low = -kScreenHeight; high = 2 * kScreenHeight - 1; return true; }
-+    if (token == "w" && target_kind == Kind::Rect) { prop = AnimProp::W; low = 1; high = kScreenWidth; return true; }
-+    if (token == "h" && target_kind == Kind::Rect) { prop = AnimProp::H; low = 1; high = kScreenHeight; return true; }
-+    if (token == "radius" && (target_kind == Kind::Circle || target_kind == Kind::Ring)) {
-+        prop = AnimProp::Radius; low = 1; high = kMaxRadius; return true;
++    if (token == "x" || (token == "x2" && kind == Kind::Line)) {
++        return Property{token == "x" ? AnimProp::X : AnimProp::X2, -kScreenWidth, 2 * kScreenWidth - 1};
 +    }
-+    if (token == "width" && (target_kind == Kind::Ring || target_kind == Kind::Line)) {
-+        prop = AnimProp::Stroke; low = 1; high = kMaxStroke; return true;
++    if (token == "y" || (token == "y2" && kind == Kind::Line)) {
++        return Property{token == "y" ? AnimProp::Y : AnimProp::Y2, -kScreenHeight, 2 * kScreenHeight - 1};
 +    }
-+    if (token == "x2" && target_kind == Kind::Line) { prop = AnimProp::X2; low = -kScreenWidth; high = 2 * kScreenWidth - 1; return true; }
-+    if (token == "y2" && target_kind == Kind::Line) { prop = AnimProp::Y2; low = -kScreenHeight; high = 2 * kScreenHeight - 1; return true; }
-+    return false;
++    if (token == "w" && kind == Kind::Rect) return Property{AnimProp::W, 1, kScreenWidth};
++    if (token == "h" && kind == Kind::Rect) return Property{AnimProp::H, 1, kScreenHeight};
++    if (token == "radius" && (kind == Kind::Circle || kind == Kind::Ring)) return Property{AnimProp::Radius, 1, kMaxRadius};
++    if (token == "width" && (kind == Kind::Ring || kind == Kind::Line)) return Property{AnimProp::Stroke, 1, kMaxStroke};
++    return std::nullopt;
 +}
 +
 +bool ParseEase(std::string_view token, AnimEase& out)
@@ -3917,9 +3926,11 @@ index 0000000000000000000000000000000000000000..9bb703565b78140d24a8357ad63518c7
 +    anim.target = static_cast<size_t>(target);
 +
 +    if (kind == "anim") {
-+        int low = 0, high = 0;
-+        if (!ParseProp(Take(line, ' '), commands[anim.target].kind, anim.prop, low, high)) return false;
-+        return Number(line, anim.from, low, high) && Number(line, anim.to, low, high) && ParseTiming(line, anim);
++        const auto property = ParseProp(Take(line, ' '), commands[anim.target].kind);
++        if (!property) return false;
++        anim.prop = property->prop;
++        return Number(line, anim.from, property->low, property->high) &&
++               Number(line, anim.to, property->low, property->high) && ParseTiming(line, anim);
 +    }
 +    anim.prop = AnimProp::Orbit;
 +    return Point(line, anim.cx, anim.cy) &&
@@ -3949,7 +3960,6 @@ index 0000000000000000000000000000000000000000..9bb703565b78140d24a8357ad63518c7
 +            if (!ParseCommand(kind, line, scene.commands.emplace_back())) return std::nullopt;
 +        }
 +    }
-+    if (scene.commands.empty()) return std::nullopt;
 +    return scene;
 +}
 +
@@ -7288,10 +7298,10 @@ index 0000000000000000000000000000000000000000..bac07d693a53b1bd37f3a47b594efea6
 +#endif
 diff --git a/firmware/tests/show_overlay_test.cpp b/firmware/tests/show_overlay_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c39b740a3534302a65e58ac91e0722972a06353f
+index 0000000000000000000000000000000000000000..18ffeec84e6db97b5eb847753c625cc0ee1d66eb
 --- /dev/null
 +++ b/firmware/tests/show_overlay_test.cpp
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,145 @@
 +// SPDX-License-Identifier: MIT
 +#include <hal/board/show_overlay.h>
 +#include <algorithm>
@@ -7391,6 +7401,25 @@ index 0000000000000000000000000000000000000000..c39b740a3534302a65e58ac91e072297
 +        assert(pixels[120][100] == 0x07e0);
 +        advance(250);
 +        assert(pixels[120][200] == 0x07e0);
++
++        // A delayed animation replaces a running loop even when declared first.
++        overlay.Show(*Parse("circle 00FF00 100 120 6\n"
++                            "anim 0 x 200 200 100 linear once 100\n"
++                            "anim 0 x 20 120 400 linear loop 0"), 5);
++        lv_refr_now(display);
++        assert(pixels[120][20] == 0x07e0 && pixels[120][200] == 0);
++        advance(300);
++        assert(pixels[120][200] == 0x07e0);
++        assert(lv_anim_count_running() == 0);
++
++        // The line's anchor can animate independently of its orbiting endpoint.
++        overlay.Show(*Parse("line FFFFFF 20 120 100 120 2\n"
++                            "orbit 0 160 120 40 0 180 400 linear once 0\n"
++                            "anim 0 x 80 120 100 linear once 100"), 5);
++        lv_refr_now(display);
++        assert(pixels[120][35] == 0 && pixels[120][90] == 0xffff);
++        advance(200);
++        assert(pixels[143][143] == 0xffff);
 +
 +        // Orbit moves a circle's center and a line's endpoint, and overshoot clamps safely.
 +        overlay.Show(*Parse("circle 00FF00 160 120 6\nline FFFFFF 160 120 220 120 2\n"
