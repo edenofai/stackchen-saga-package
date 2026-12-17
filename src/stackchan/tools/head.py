@@ -21,7 +21,7 @@ def make_turn_head(ctx: ToolContext) -> BaseTool:
     async def turn_head(yaw: int, pitch: int) -> dict:
         """
         Use this to turn your head to a specific position.
-        Initial center position is yaw=0, pitch=5.
+        Center position is yaw=0, pitch=5.
         """
         result = await ctx.head.look(yaw=yaw, pitch=pitch)
         return {**result, "message": TURN_HEAD_SUCCESS_MESSAGE.format(yaw=yaw, pitch=pitch)}

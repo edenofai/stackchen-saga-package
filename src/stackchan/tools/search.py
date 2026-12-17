@@ -15,9 +15,8 @@ def make_search_web(ctx: ToolContext) -> BaseTool:
     @handle_device_errors
     async def search_web(query: str) -> dict:
         """
-        Use this tool before answering questions about current or changing public facts,
-        such as news, forecasts, scores, or prices. Before searching, say a few words such as
-        "Let me look that up". After searching, briefly answer and name the source aloud.
+        Use this tool to answer questions about current or changing public facts,
+        such as news, forecasts, or prices. After searching, briefly answer and name the source aloud.
         If the lookup fails, state the reason and do not guess.
         """
         faces_before = ctx.faces
