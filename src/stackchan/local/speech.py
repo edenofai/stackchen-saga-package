@@ -80,7 +80,7 @@ class Speech:
         self.voices = Path(voices) if voices is not None else self.root / "voices"
         # MLX streams belong to the thread that made them, so every model call runs on one thread.
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="mlx")
-        self.ready = {}  # "asr", "tts" and "voice": seconds each took to load and warm up
+        self.ready = {}  # "asr", "tts", "voice" and, with Fish, "lipsync": seconds each took to load and warm up
         self.tts = None
         self.tts_model = None  # repo currently loaded in self.tts; at most one TTS model stays loaded
         self._reference = None  # (cache key, encoded prompt) for the last voice
@@ -131,9 +131,10 @@ class Speech:
         self.tts_model = repo
         if warmup:
             if self._is_fish:
+                aligning = time.perf_counter()
                 try:
                     self._aligner = Charsiu(self.root)
-                    logging.info("Loaded Charsiu Tiny for English lip-sync")
+                    self.ready["lipsync"] = time.perf_counter() - aligning
                 except Exception as exc:
                     logging.warning("Could not load Charsiu (%s). Moving the mouth by volume.", exc)
                 self._voice("Hi.", "english")

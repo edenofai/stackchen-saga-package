@@ -16,9 +16,9 @@ from .. import llm
 from ..audio import MIC_RATE
 from ..prompts import heard, stamped, with_people
 from ..settings import settings
-from ..status import row
+from ..status import announce, row
 from ..tools import Toolbox, dismiss_show
-from . import agent, search, speaker
+from . import agent, charsiu, search, speaker
 from .sentences import split
 from .speech import model_name
 from .vad import Endpointer
@@ -121,10 +121,13 @@ class Local:
                              "TAVILY_API_KEY is not set in .env" if fallback else None, problem=fallback)
         else:
             search_row = row("Web search", "Disabled")
+        ready = self.speech.ready
+        lip_sync = [row("Lip-sync", model_name(charsiu.MODEL), loaded(ready["lipsync"]))] if "lipsync" in ready else []
         return [await self.model_row(),
-                row("Speech recognition", model_name(settings.speech.asr), loaded(self.speech.ready.get("asr"))),
-                row("Speech synthesis", model_name(settings.speech.tts), loaded(self.speech.ready.get("tts"))),
-                row("Voice recognition", model_name(speaker.MODEL), loaded(self.speech.ready.get("voice"))),
+                row("Speech recognition", model_name(settings.speech.asr), loaded(ready.get("asr"))),
+                row("Speech synthesis", model_name(settings.speech.tts), loaded(ready.get("tts"))),
+                *lip_sync,
+                row("Voice recognition", model_name(speaker.MODEL), loaded(ready.get("voice"))),
                 search_row]
 
     async def model_row(self):
@@ -305,6 +308,7 @@ class Conversation:
         voicer = asyncio.create_task(voice())
         try:
             quiet = False
+            calls = {}  # the model's tool calls by id, to log each with the result that comes back
             said = HumanMessage(stamped(heard(text, name, sure), self.device.local_now()))
             # Subscribing to "messages" keeps the model requests streamed. Only whole messages from "updates" are
             # read, so no speech can start before a stay_quiet call arrives.
@@ -316,14 +320,17 @@ class Conversation:
                     reply = update["model"]["messages"][-1]
                     # A malformed call still shows what the model meant: silence, or speak() in place of its text.
                     names = {call.get("name") for call in [*reply.tool_calls, *reply.invalid_tool_calls]}
+                    calls.update((call["id"], call) for call in [*reply.tool_calls, *reply.invalid_tool_calls])
                     quiet = quiet or "stay_quiet" in names  # it silences the turn's tool follow-ups too
                     # A message with only tool calls starts the reply as well, showing what was heard while they run.
                     if not quiet and "speak" not in names and (reply.text or reply.tool_calls):
                         await say(reply.text)
-                if not quiet and "tools" in update:
-                    for result in update["tools"]["messages"]:
-                        if result.name == "speak" and result.status != "error":
-                            await say(result.text)
+                for result in update.get("tools", {}).get("messages", []):
+                    item = agent.tool_row(calls.get(result.tool_call_id), result)
+                    if item["problem"] or result.name != "speak":  # its words are logged as the reply, as "Heard" is
+                        announce(item)
+                    if not quiet and result.name == "speak" and result.status != "error":
+                        await say(result.text)
             lines.put_nowait(None)
             await voicer
         finally:

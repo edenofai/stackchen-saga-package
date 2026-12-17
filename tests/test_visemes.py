@@ -302,6 +302,7 @@ class FishSynthesisTest(unittest.TestCase):
             pcm, cues = self.speech._synthesize("Still here.", "english")
         load.assert_called_once_with(self.speech.root)
         self.assertIn("tts", self.speech.ready)
+        self.assertNotIn("lipsync", self.speech.ready)
         self.assertTrue(pcm)
         self.assertEqual({pose for pose, _ in cues}, {REST, SCHWA})
 

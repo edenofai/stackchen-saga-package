@@ -1,7 +1,6 @@
 """Camera tool: captures a photo from StackChan's camera without storing raw base64 in memory."""
 
 import base64
-import logging
 
 from langchain_core.tools import BaseTool, tool
 
@@ -17,7 +16,6 @@ def make_take_photo(ctx: ToolContext) -> BaseTool:
         when needed to see or inspect objects in the room.
         """
         if ctx.photo_taken:  # begin_turn() clears this, so a turn takes at most one photo
-            logging.warning("take_photo called again this turn.")
             return {"error": "You are taking a photo right now. Please wait."}
         ctx.photo_taken = True
         ctx.latest_photo = None  # don't show a prior turn's photo if this capture fails

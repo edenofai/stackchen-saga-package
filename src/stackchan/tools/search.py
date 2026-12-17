@@ -1,7 +1,5 @@
 """Web search tool: looks up current public facts while showing a doubtful face."""
 
-import logging
-
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field
 
@@ -27,7 +25,6 @@ def make_search_web(ctx: ToolContext) -> BaseTool:
         try:
             result = await ctx.search(query.strip())
             if "error" in result:
-                logging.warning("search_web failed: %s", result)
                 return result
             return {**result, "message": "You searched the web."}
         finally:

@@ -89,8 +89,10 @@ async def dismiss_show(ctx: ToolContext) -> None:
 
 
 def make_show(ctx: ToolContext) -> BaseTool:
+    @tool("show", args_schema=ShowArgs)
     @handle_device_errors
-    async def draw(code: str, duration: int) -> dict:
+    async def show(code: str, duration: int = 10) -> dict:
+        """Use this to show graphics to the user."""
         state = ctx.show_state
         async with state.lock:
             scene = await compile_scene(code)
@@ -112,13 +114,5 @@ def make_show(ctx: ToolContext) -> BaseTool:
             logging.info("Showing a drawing for %d s: %d shape(s), %d animation(s)",
                          duration, len(lines) - animations, animations)
             return {"success": True, "message": "The drawing is on screen."}
-
-    @tool("show", args_schema=ShowArgs)
-    async def show(code: str, duration: int = 10) -> dict:
-        """Use this to show graphics to the user."""
-        result = await draw(code, duration)
-        if "error" in result:
-            logging.warning("show failed: %s", result["error"])
-        return result
 
     return show

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import itertools
+import json
 from importlib import import_module
 
 from langchain.agents import create_agent
@@ -11,11 +12,13 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 
 from .. import llm
+from ..status import row
 
 
 SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keeping the last messages word for word
 # Tools whose results the model must still answer, even when it spoke before calling them.
 ANSWERED_TOOLS = frozenset({"search_web", "take_photo"})
+ARG_WIDTH, NOTE_WIDTH = 60, 160  # characters of one argument, and of a result, the log line shows
 
 
 @contextlib.asynccontextmanager
@@ -112,3 +115,40 @@ async def close_interrupted_calls(agent, config):
     await agent.aupdate_state(config, {"messages": [
         done.get(call["id"]) or ToolMessage("Interrupted by the user.", tool_call_id=call["id"], name=call["name"])
         for call in messages[asked].tool_calls]}, as_node="tools")
+
+
+def shorten(value, width):
+    """One line of at most width characters: a drawing's code or an error's trace would swamp the log."""
+    text = " ".join(str(value).split())
+    return text if len(text) <= width else text[:width - 1] + "…"
+
+
+def outcome(result):
+    """(failed, note) for a tool's ToolMessage. Tools return {"error": ...}, or a robot's {"isError": true, ...}
+    for a rejected move; a call the model got wrong comes back with status "error"."""
+    if result.status == "error":  # LangGraph's "Error invoking tool 'x' with kwargs {...} with error:\n ... Please fix..."
+        return True, result.text.partition(" with error:")[2].removesuffix("Please fix the error and try again.") \
+            or result.text
+    try:
+        data = json.loads(result.text)
+    except ValueError:
+        return False, None  # speak() returns its words, which "Replied" logs
+    if not isinstance(data, dict):
+        return False, None
+    if data.get("error"):
+        return True, data["error"]
+    if data.get("isError"):
+        blocks = data.get("content")
+        return True, " ".join(b["text"] for b in blocks if isinstance(b, dict) and "text" in b) \
+            if isinstance(blocks, list) else None
+    return False, data.get("message")
+
+
+def tool_row(call, result):
+    """The row logged for a tool call: "Tool: turn_head(yaw=20, pitch=5) — You are turning the head...", a failure
+    as a warning. call is the model's request, or None when it is no longer known."""
+    args = (call or {}).get("args")
+    shown = ", ".join(f"{key}={shorten(value, ARG_WIDTH)}" for key, value in args.items()) if isinstance(args, dict) \
+        else shorten(args or "", ARG_WIDTH)
+    failed, note = outcome(result)
+    return row("Tool", f"{result.name}({shown})", shorten(note, NOTE_WIDTH) if note else None, problem=failed)

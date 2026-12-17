@@ -66,12 +66,13 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
         code = "local dot = lv.circle(160,120,8)\nlv.rect(0,0,10,10)\nlv.anim(dot,'radius',6,14,600)"
         with self.assertLogs(level="INFO") as logs:
             await self.tools["show"].ainvoke({"code": code, "duration": 5})
-            await self.tools["show"].ainvoke({"code": "lv.rect(0,0,321,10)"})
+            # A failed drawing is logged with the call by the conversation, not by the tool.
+            result = await self.tools["show"].ainvoke({"code": "lv.rect(0,0,321,10)"})
         # The test loop's asyncio debug mode also logs the compiler subprocess.
         self.assertEqual([(r.levelname, r.getMessage()) for r in logs.records if r.name == "root"], [
             ("INFO", "Showing a drawing for 5 s: 2 shape(s), 1 animation(s)"),
-            ("WARNING", "show failed: drawing:1: lv.rect w: expected 1..320, got 321"),
         ])
+        self.assertEqual(result, {"error": "drawing:1: lv.rect w: expected 1..320, got 321"})
 
     async def test_bad_script_cannot_send_partial_instructions(self):
         for code in [
