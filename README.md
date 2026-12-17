@@ -10,7 +10,7 @@ Choose [ChatGPT, Claude, Gemini, or a local model](#supported-language-models) f
 
 ## The StackChan Saga
 
-https://github.com/user-attachments/assets/76682e56-db35-48f5-949a-95ec7cb754d5
+https://github.com/user-attachments/assets/c5fd40ac-f995-4e3a-86d6-fa417f49aeea
 
 The firmware handles Adam’s face and movements. The bridge on your computer handles the conversation.
 
