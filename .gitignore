@@ -25,6 +25,7 @@ docs/**/*.md
 .claude/
 .ruff_cache/
 .vscode/
+stackchan-saga-intro-720p.mp4
 
 # macOS
 .DS_Store
