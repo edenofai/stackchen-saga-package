@@ -30,21 +30,29 @@ local function number(kind, argument, value, low, high, level)
     return n
 end
 
+-- Format each command directly, without a temporary table of fields.
+local formats = {
+    rect = "rect %s %d %d %d %d",
+    circle = "circle %s %d %d %d",
+    ring = "ring %s %d %d %d %d",
+    line = "line %s %d %d %d %d %d",
+    label = "label %s %d %d %d %s",
+}
+
 local function emit(kind, color, x, y, ...)
     if #commands >= max_commands then
         fail("lv." .. kind .. ": at most " .. max_commands .. " drawing commands", 3)
     end
-    color = color or "#FFC24A"
-    if type(color) ~= "string" or not string.match(color, "^#%x%x%x%x%x%x$") then
-        fail("lv." .. kind .. " color: expected #RRGGBB", 3)
+    local rgb = "FFC24A"
+    if color then
+        rgb = type(color) == "string" and string.match(color, "^#(%x%x%x%x%x%x)$")
+        if not rgb then fail("lv." .. kind .. " color: expected #RRGGBB", 3) end
     end
     -- Coordinate validation goes through emit, one more frame than the shape-specific arguments.
     local id = #commands + 1
-    commands[id] = table.concat({
-        kind, string.sub(color, 2),
+    commands[id] = string.format(formats[kind], rgb,
         number(kind, "x", x, -screen_width, 2 * screen_width - 1, 4),
-        number(kind, "y", y, -screen_height, 2 * screen_height - 1, 4), ...
-    }, " ")
+        number(kind, "y", y, -screen_height, 2 * screen_height - 1, 4), ...)
     kinds[id] = kind
     return id
 end
@@ -141,7 +149,8 @@ function lv.anim(shape, prop, from, to, ms, ease, mode, delay)
     local from_n = number("anim", "from", from, spec.low, spec.high)
     local to_n = number("anim", "to", to, spec.low, spec.high)
     local dur, ease_s, mode_s, delay_n = anim_timing("anim", ms, ease, mode, delay)
-    animations[#animations + 1] = table.concat({"anim", shape - 1, prop, from_n, to_n, dur, ease_s, mode_s, delay_n}, " ")
+    animations[#animations + 1] = string.format("anim %d %s %d %d %d %s %s %d",
+        shape - 1, prop, from_n, to_n, dur, ease_s, mode_s, delay_n)
 end
 
 function lv.orbit(shape, cx, cy, radius, from_deg, to_deg, ms, ease, mode, delay)
@@ -152,8 +161,8 @@ function lv.orbit(shape, cx, cy, radius, from_deg, to_deg, ms, ease, mode, delay
     local from_n = number("orbit", "from_deg", from_deg, -3600, 3600)
     local to_n = number("orbit", "to_deg", to_deg, -3600, 3600)
     local dur, ease_s, mode_s, delay_n = anim_timing("orbit", ms, ease, mode, delay)
-    animations[#animations + 1] = table.concat(
-        {"orbit", shape - 1, cx_n, cy_n, r_n, from_n, to_n, dur, ease_s, mode_s, delay_n}, " ")
+    animations[#animations + 1] = string.format("orbit %d %d %d %d %d %d %d %s %s %d",
+        shape - 1, cx_n, cy_n, r_n, from_n, to_n, dur, ease_s, mode_s, delay_n)
 end
 
 -- Give the drawing its own library tables so it cannot change validation.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <vector>
 #include <lvgl.h>
@@ -28,12 +29,18 @@ private:
     void StopAnimations();
     static void ApplyAnim(void* var, int32_t value);
     static void OnAnimStart(lv_anim_t* a);
+    void Invalidate(lv_area_t area);
+    static void OnRefresh(lv_event_t* event);
 
     lv_obj_t* face_ = nullptr;
     lv_obj_t* panel_ = nullptr;
     lv_timer_t* timer_ = nullptr;
     Scene scene_;
     std::vector<RunningAnim> running_;
+    // Cap pending regions at the number of 20-row transfers in a full frame.
+    // Exceeding LVGL's own 32-area queue forces a full refresh.
+    std::array<lv_area_t, kScreenHeight / 20> dirty_;
+    size_t dirty_count_ = 0;
 };
 
 }  // namespace stackchan::show

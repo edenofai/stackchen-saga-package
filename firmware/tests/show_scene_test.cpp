@@ -42,6 +42,8 @@ int main()
     for (auto bad : {"", "unknown FFC24A 0 0", "circle 123 0 0 1", "circle FFC24A -321 3 4",
                      "circle 00GG00 0 0 1", "rect FFC24A 0 0 0 1", "line FFC24A 0 0 320 480 2",
                      "label FFC24A 0 0 18 Hello", "label FFC24A 0 0 16", "label FFC24A 0 0 16 Hi\r",
+                     "circle FFC24A 1x 2 3", "circle FFC24A 1 2 3x", "circle FFC24A 1  2 3",
+                     "circle FFC24A 1 2 3\n\n", "label FFC24A 0 0 20hello",
                      "label FFC24A 0 0 20 你好", "label FFC24A 0 0 20 \xE2\x80",
                      "circle FFC24A 1 2 3\ninvalid", "ring FFC24A 1 2 3 17", "rect FFC24A 1 2 3 4 extra",
                      "anim 0 x 0 10 500 linear once 0",

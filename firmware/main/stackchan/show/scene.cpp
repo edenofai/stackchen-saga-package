@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "scene.h"
-#include <algorithm>
 #include <charconv>
 
 namespace stackchan::show {
@@ -16,10 +15,15 @@ std::string_view Take(std::string_view& input, char separator)
 
 bool Number(std::string_view& line, int& out, int low, int high)
 {
-    const auto token = Take(line, ' ');
-    const auto end = token.data() + token.size();
-    const auto result = std::from_chars(token.data(), end, out);
-    return result.ec == std::errc{} && result.ptr == end && out >= low && out <= high;
+    const auto end = line.data() + line.size();
+    const auto result = std::from_chars(line.data(), end, out);
+    if (result.ec != std::errc{} || out < low || out > high) return false;
+    line.remove_prefix(result.ptr - line.data());
+    if (!line.empty()) {
+        if (line.front() != ' ') return false;
+        line.remove_prefix(1);
+    }
+    return true;
 }
 
 bool Point(std::string_view& line, int& x, int& y)
@@ -151,18 +155,27 @@ bool ParseAnimation(std::string_view kind, std::string_view line, const std::vec
 std::optional<Scene> Parse(std::string_view source)
 {
     if (source.empty() || source.size() > kMaxBytes) return std::nullopt;
-    const size_t lines = std::count(source.begin(), source.end(), '\n') + (source.back() != '\n');
-    if (lines > kMaxCommands + kMaxAnimations) return std::nullopt;
+    // Size both buffers once. Only anim and orbit start with 'a' or 'o'.
+    size_t commands = 0, animations = 0;
+    auto lines = source;
+    while (!lines.empty()) {
+        const auto line = Take(lines, '\n');
+        if (line.empty()) return std::nullopt;
+        if (line.front() == 'a' || line.front() == 'o') {
+            if (++animations > kMaxAnimations) return std::nullopt;
+        } else if (++commands > kMaxCommands) {
+            return std::nullopt;
+        }
+    }
     Scene scene;
-    scene.commands.reserve(std::min(lines, kMaxCommands));
+    scene.commands.reserve(commands);
+    scene.animations.reserve(animations);
     while (!source.empty()) {
         std::string_view line = Take(source, '\n');
         const auto kind = Take(line, ' ');
         if (kind == "anim" || kind == "orbit") {
-            if (scene.animations.size() >= kMaxAnimations) return std::nullopt;
             if (!ParseAnimation(kind, line, scene.commands, scene.animations.emplace_back())) return std::nullopt;
         } else {
-            if (scene.commands.size() >= kMaxCommands) return std::nullopt;
             if (!ParseCommand(kind, line, scene.commands.emplace_back())) return std::nullopt;
         }
     }

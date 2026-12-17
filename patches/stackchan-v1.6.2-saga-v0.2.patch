@@ -384,10 +384,10 @@ index aab08f04d2c47bb8e4ebcf9543fad43c43975591..0a266bbbba7aebc5e27f03867685b4a5
  uint8_t board_get_backlight_brightness();
 diff --git a/firmware/main/hal/board/show_overlay.cc b/firmware/main/hal/board/show_overlay.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb0389eba9
+index 0000000000000000000000000000000000000000..b1ae0bed6c91560b1f41826b31e6ca288db9f835
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.cc
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,343 @@
 +// SPDX-License-Identifier: MIT
 +#include "show_overlay.h"
 +#include <algorithm>
@@ -395,6 +395,9 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +
 +namespace stackchan::show {
 +namespace {
++
++// Montserrat glyphs can extend up to three pixels beyond their advance.
++constexpr int kLabelPad = 3;
 +
 +const lv_font_t* Font(int size)
 +{
@@ -411,7 +414,7 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +                std::max(cmd.x, cmd.x2) + pad, std::max(cmd.y, cmd.y2) + pad};
 +    }
 +    if (cmd.kind == Kind::Label) {
-+        return {cmd.x, cmd.y, kScreenWidth - 1, cmd.y + Font(cmd.font_size)->line_height - 1};
++        return {cmd.x - kLabelPad, cmd.y, cmd.x + cmd.width - 1 + kLabelPad, cmd.y + cmd.height - 1};
 +    }
 +    if (cmd.kind == Kind::Rect) {
 +        return {cmd.x, cmd.y, cmd.x + cmd.width - 1, cmd.y + cmd.height - 1};
@@ -450,12 +453,41 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +                              : (prop == AnimProp::X || prop == AnimProp::Y);
 +}
 +
++bool SetValue(Command& cmd, const Animation& anim, int32_t value)
++{
++    bool changed = false;
++    auto assign = [&](int& field, int next) {
++        if (field == next) return;
++        field = next;
++        changed = true;
++    };
++
++    switch (anim.prop) {
++        case AnimProp::X:      assign(cmd.x, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
++        case AnimProp::Y:      assign(cmd.y, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
++        case AnimProp::W:      assign(cmd.width, std::clamp<int>(value, 1, kScreenWidth)); break;
++        case AnimProp::H:      assign(cmd.height, std::clamp<int>(value, 1, kScreenHeight)); break;
++        case AnimProp::Radius: assign(cmd.radius, std::clamp<int>(value, 1, kMaxRadius)); break;
++        case AnimProp::Stroke: assign(cmd.stroke, std::clamp<int>(value, 1, kMaxStroke)); break;
++        case AnimProp::X2:     assign(cmd.x2, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
++        case AnimProp::Y2:     assign(cmd.y2, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
++        case AnimProp::Orbit: {
++            const int nx = anim.cx + OrbitOffset(value + 90, anim.orbit_r);
++            const int ny = anim.cy + OrbitOffset(value, anim.orbit_r);
++            assign(cmd.kind == Kind::Line ? cmd.x2 : cmd.x, nx);
++            assign(cmd.kind == Kind::Line ? cmd.y2 : cmd.y, ny);
++            break;
++        }
++    }
++    return changed;
++}
++
 +void Draw(lv_layer_t* layer, const Command& cmd)
 +{
 +    const lv_area_t area = Bounds(cmd);
 +    // Skip commands outside the current display buffer before allocating draw tasks.
 +    const auto& buffer = layer->buf_area;
-+    if (area.x1 > area.x2 || area.x2 < buffer.x1 || area.x1 > buffer.x2 ||
++    if (area.x2 < buffer.x1 || area.x1 > buffer.x2 ||
 +        area.y2 < buffer.y1 || area.y1 > buffer.y2) return;
 +    const lv_color_t color = lv_color_hex(cmd.color);
 +    if (cmd.kind == Kind::Line) {
@@ -477,7 +509,8 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +        label.text = cmd.text.c_str();
 +        label.color = color;
 +        label.font = Font(cmd.font_size);
-+        label.flag = LV_TEXT_FLAG_EXPAND;
++        label.ofs_x = kLabelPad;
++        label.flag = LV_TEXT_FLAG_FIT;
 +        lv_draw_label(layer, &label, &area);
 +        return;
 +    }
@@ -518,6 +551,7 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +    lv_obj_add_event_cb(panel_, [](lv_event_t* event) {
 +        static_cast<Overlay*>(lv_event_get_user_data(event))->Dismiss();
 +    }, LV_EVENT_CLICKED, this);
++    lv_display_add_event_cb(lv_obj_get_display(panel_), OnRefresh, LV_EVENT_REFR_START, this);
 +
 +    timer_ = lv_timer_create([](lv_timer_t* timer) {
 +        static_cast<Overlay*>(lv_timer_get_user_data(timer))->Dismiss();
@@ -533,34 +567,53 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +    auto& cmd = self->scene_.commands[anim.target];
 +    const lv_area_t before = Bounds(cmd);
 +
-+    bool changed = false;
-+    auto assign = [&](int& field, int next) {
-+        if (field == next) return;
-+        field = next;
-+        changed = true;
-+    };
++    if (SetValue(cmd, anim, value)) {
++        self->Invalidate(before);
++        self->Invalidate(Bounds(cmd));
++    }
++}
 +
-+    switch (anim.prop) {
-+        case AnimProp::X:      assign(cmd.x, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
-+        case AnimProp::Y:      assign(cmd.y, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
-+        case AnimProp::W:      assign(cmd.width, std::clamp<int>(value, 1, kScreenWidth)); break;
-+        case AnimProp::H:      assign(cmd.height, std::clamp<int>(value, 1, kScreenHeight)); break;
-+        case AnimProp::Radius: assign(cmd.radius, std::clamp<int>(value, 1, kMaxRadius)); break;
-+        case AnimProp::Stroke: assign(cmd.stroke, std::clamp<int>(value, 1, kMaxStroke)); break;
-+        case AnimProp::X2:     assign(cmd.x2, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
-+        case AnimProp::Y2:     assign(cmd.y2, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
-+        case AnimProp::Orbit: {
-+            const int nx = anim.cx + OrbitOffset(value + 90, anim.orbit_r);
-+            const int ny = anim.cy + OrbitOffset(value, anim.orbit_r);
-+            assign(cmd.kind == Kind::Line ? cmd.x2 : cmd.x, nx);
-+            assign(cmd.kind == Kind::Line ? cmd.y2 : cmd.y, ny);
-+            break;
++void Overlay::Invalidate(lv_area_t area)
++{
++    area.x1 = std::max<int>(area.x1, 0);
++    area.y1 = std::max<int>(area.y1, 0);
++    area.x2 = std::min<int>(area.x2, kScreenWidth - 1);
++    area.y2 = std::min<int>(area.y2, kScreenHeight - 1);
++    if (area.x1 > area.x2 || area.y1 > area.y2) return;
++
++    // Trade up to one extra row of pixels for one fewer LCD transaction.
++    // When full, always expand the region that costs the fewest extra pixels.
++    uint32_t best_cost = dirty_count_ == dirty_.size() ? kScreenWidth * kScreenHeight
++                                                      : lv_area_get_size(&area) + kScreenWidth;
++    size_t best = dirty_count_;
++    lv_area_t merged{};
++    for (size_t i = 0; i < dirty_count_; ++i) {
++        const auto& old = dirty_[i];
++        const lv_area_t joined = {std::min(old.x1, area.x1), std::min(old.y1, area.y1),
++                                  std::max(old.x2, area.x2), std::max(old.y2, area.y2)};
++        const auto cost = lv_area_get_size(&joined) - lv_area_get_size(&old);
++        if (cost == 0) return;
++        if (cost <= best_cost) {
++            best_cost = cost;
++            best = i;
++            merged = joined;
 +        }
 +    }
-+    if (!changed) return;
-+    if (before.x1 <= before.x2) lv_obj_invalidate_area(self->panel_, &before);
-+    const auto after = Bounds(cmd);
-+    if (after.x1 <= after.x2) lv_obj_invalidate_area(self->panel_, &after);
++    if (best < dirty_count_) {
++        dirty_[best] = merged;
++        return;
++    }
++    dirty_[dirty_count_++] = area;
++    if (dirty_count_ == 1) lv_display_send_event(lv_obj_get_display(panel_), LV_EVENT_REFR_REQUEST, nullptr);
++}
++
++void Overlay::OnRefresh(lv_event_t* event)
++{
++    auto& self = *static_cast<Overlay*>(lv_event_get_user_data(event));
++    for (size_t i = 0; i < self.dirty_count_; ++i) {
++        lv_obj_invalidate_area(self.panel_, &self.dirty_[i]);
++    }
++    self.dirty_count_ = 0;
 +}
 +
 +void Overlay::OnAnimStart(lv_anim_t* a)
@@ -581,9 +634,17 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +void Overlay::StartAnimations()
 +{
 +    auto& animations = scene_.animations;
-+    std::stable_sort(animations.begin(), animations.end(), [](const Animation& a, const Animation& b) {
-+        return a.delay_ms < b.delay_ms;
-+    });
++    // Usually already ordered. Stable insertion needs no temporary heap buffer.
++    for (size_t i = 1; i < animations.size(); ++i) {
++        if (animations[i - 1].delay_ms <= animations[i].delay_ms) continue;
++        const auto anim = animations[i];
++        size_t j = i;
++        while (j > 0 && animations[j - 1].delay_ms > anim.delay_ms) {
++            animations[j] = animations[j - 1];
++            --j;
++        }
++        animations[j] = anim;
++    }
 +    // LVGL retains each entry's address until its animation is deleted.
 +    running_.resize(animations.size());
 +    for (size_t i = 0; i < animations.size(); ++i) {
@@ -594,7 +655,7 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +        if (anim.delay_ms == 0 || std::none_of(animations.begin(), animations.begin() + i, [&](const Animation& other) {
 +                return Overlaps(other, anim, kind);
 +            })) {
-+            ApplyAnim(&running_[i], anim.from);
++            SetValue(scene_.commands[anim.target], anim, anim.from);
 +        }
 +    }
 +
@@ -625,6 +686,7 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +{
 +    for (auto& run : running_) lv_anim_delete(&run, ApplyAnim);
 +    running_.clear();
++    dirty_count_ = 0;
 +}
 +
 +void Overlay::Show(Scene scene, int seconds)
@@ -633,6 +695,14 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +    // Keep face animations from invalidating the scene on every lip-sync tick.
 +    lv_obj_add_flag(face_, LV_OBJ_FLAG_HIDDEN);
 +    scene_ = std::move(scene);
++    // Single-line text and fonts are immutable. Measure once for drawing and invalidation.
++    for (auto& cmd : scene_.commands) {
++        if (cmd.kind != Kind::Label) continue;
++        lv_point_t size;
++        lv_text_get_size(&size, cmd.text.c_str(), Font(cmd.font_size), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
++        cmd.width = size.x;
++        cmd.height = size.y;
++    }
 +    lv_obj_move_foreground(panel_);
 +    lv_obj_remove_flag(panel_, LV_OBJ_FLAG_HIDDEN);
 +    StartAnimations();
@@ -655,6 +725,7 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +Overlay::~Overlay()
 +{
 +    Dismiss();
++    lv_display_remove_event_cb_with_user_data(lv_obj_get_display(panel_), OnRefresh, this);
 +    lv_timer_delete(timer_);
 +    lv_obj_delete(panel_);
 +}
@@ -662,13 +733,14 @@ index 0000000000000000000000000000000000000000..4d90f9667043193e9959fb334e95afcb
 +}  // namespace stackchan::show
 diff --git a/firmware/main/hal/board/show_overlay.h b/firmware/main/hal/board/show_overlay.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..08443f245bb6a3d6227d9c884113492d72b0f4d1
+index 0000000000000000000000000000000000000000..6614a738e16142854442b235804071a39a8f4559
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,46 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +
++#include <array>
 +#include <cstddef>
 +#include <vector>
 +#include <lvgl.h>
@@ -696,12 +768,18 @@ index 0000000000000000000000000000000000000000..08443f245bb6a3d6227d9c884113492d
 +    void StopAnimations();
 +    static void ApplyAnim(void* var, int32_t value);
 +    static void OnAnimStart(lv_anim_t* a);
++    void Invalidate(lv_area_t area);
++    static void OnRefresh(lv_event_t* event);
 +
 +    lv_obj_t* face_ = nullptr;
 +    lv_obj_t* panel_ = nullptr;
 +    lv_timer_t* timer_ = nullptr;
 +    Scene scene_;
 +    std::vector<RunningAnim> running_;
++    // Cap pending regions at the number of 20-row transfers in a full frame.
++    // Exceeding LVGL's own 32-area queue forces a full refresh.
++    std::array<lv_area_t, kScreenHeight / 20> dirty_;
++    size_t dirty_count_ = 0;
 +};
 +
 +}  // namespace stackchan::show
@@ -3788,13 +3866,12 @@ index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47
  }  // namespace stackchan::motion
 diff --git a/firmware/main/stackchan/show/scene.cpp b/firmware/main/stackchan/show/scene.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f5da04052881e50fc54cfea7bc2892fc08424e3c
+index 0000000000000000000000000000000000000000..88f7ccb6fbe20c9746aa01206c697fe0f10cf178
 --- /dev/null
 +++ b/firmware/main/stackchan/show/scene.cpp
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,185 @@
 +// SPDX-License-Identifier: MIT
 +#include "scene.h"
-+#include <algorithm>
 +#include <charconv>
 +
 +namespace stackchan::show {
@@ -3810,10 +3887,15 @@ index 0000000000000000000000000000000000000000..f5da04052881e50fc54cfea7bc2892fc
 +
 +bool Number(std::string_view& line, int& out, int low, int high)
 +{
-+    const auto token = Take(line, ' ');
-+    const auto end = token.data() + token.size();
-+    const auto result = std::from_chars(token.data(), end, out);
-+    return result.ec == std::errc{} && result.ptr == end && out >= low && out <= high;
++    const auto end = line.data() + line.size();
++    const auto result = std::from_chars(line.data(), end, out);
++    if (result.ec != std::errc{} || out < low || out > high) return false;
++    line.remove_prefix(result.ptr - line.data());
++    if (!line.empty()) {
++        if (line.front() != ' ') return false;
++        line.remove_prefix(1);
++    }
++    return true;
 +}
 +
 +bool Point(std::string_view& line, int& x, int& y)
@@ -3945,18 +4027,27 @@ index 0000000000000000000000000000000000000000..f5da04052881e50fc54cfea7bc2892fc
 +std::optional<Scene> Parse(std::string_view source)
 +{
 +    if (source.empty() || source.size() > kMaxBytes) return std::nullopt;
-+    const size_t lines = std::count(source.begin(), source.end(), '\n') + (source.back() != '\n');
-+    if (lines > kMaxCommands + kMaxAnimations) return std::nullopt;
++    // Size both buffers once. Only anim and orbit start with 'a' or 'o'.
++    size_t commands = 0, animations = 0;
++    auto lines = source;
++    while (!lines.empty()) {
++        const auto line = Take(lines, '\n');
++        if (line.empty()) return std::nullopt;
++        if (line.front() == 'a' || line.front() == 'o') {
++            if (++animations > kMaxAnimations) return std::nullopt;
++        } else if (++commands > kMaxCommands) {
++            return std::nullopt;
++        }
++    }
 +    Scene scene;
-+    scene.commands.reserve(std::min(lines, kMaxCommands));
++    scene.commands.reserve(commands);
++    scene.animations.reserve(animations);
 +    while (!source.empty()) {
 +        std::string_view line = Take(source, '\n');
 +        const auto kind = Take(line, ' ');
 +        if (kind == "anim" || kind == "orbit") {
-+            if (scene.animations.size() >= kMaxAnimations) return std::nullopt;
 +            if (!ParseAnimation(kind, line, scene.commands, scene.animations.emplace_back())) return std::nullopt;
 +        } else {
-+            if (scene.commands.size() >= kMaxCommands) return std::nullopt;
 +            if (!ParseCommand(kind, line, scene.commands.emplace_back())) return std::nullopt;
 +        }
 +    }
@@ -7298,10 +7389,10 @@ index 0000000000000000000000000000000000000000..bac07d693a53b1bd37f3a47b594efea6
 +#endif
 diff --git a/firmware/tests/show_overlay_test.cpp b/firmware/tests/show_overlay_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..18ffeec84e6db97b5eb847753c625cc0ee1d66eb
+index 0000000000000000000000000000000000000000..8e9f6483a5bf14a26b747268235e74fa9c884fdd
 --- /dev/null
 +++ b/firmware/tests/show_overlay_test.cpp
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,187 @@
 +// SPDX-License-Identifier: MIT
 +#include <hal/board/show_overlay.h>
 +#include <algorithm>
@@ -7316,8 +7407,10 @@ index 0000000000000000000000000000000000000000..18ffeec84e6db97b5eb847753c625cc0
 +    auto* display = lv_display_create(320, 240);
 +    static uint16_t pixels[240][320];
 +    static uint16_t buffer[20][320];
++    static size_t transferred = 0;
 +    lv_display_set_buffers(display, buffer, nullptr, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
 +    lv_display_set_flush_cb(display, [](lv_display_t* d, const lv_area_t* area, uint8_t* data) {
++        transferred += lv_area_get_size(area);
 +        const size_t bytes = lv_area_get_width(area) * sizeof(uint16_t);
 +        for (int y = area->y1; y <= area->y2; ++y) {
 +            std::memcpy(&pixels[y][area->x1], data, bytes);
@@ -7391,6 +7484,46 @@ index 0000000000000000000000000000000000000000..18ffeec84e6db97b5eb847753c625cc0
 +        advance(250);
 +        assert(pixels[120][110] == 0 && pixels[120][200] == 0x07e0);
 +
++        // A moving label must erase overhanging glyphs and redraw only its own span.
++        overlay.Show(*Parse("label FFFFFF 10 40 24 j°f\nanim 0 x 10 90 100 linear once 0"), 5);
++        lv_refr_now(display);
++        uint16_t original[32][64];
++        for (int row = 0; row < 32; ++row) {
++            std::memcpy(original[row], pixels[40 + row], sizeof(original[row]));
++        }
++        transferred = 0;
++        lv_tick_inc(100);
++        lv_timer_handler();
++        lv_refr_now(display);
++        assert(transferred > 0 && transferred < 320 * 20);
++        for (int row = 0; row < 32; ++row) {
++            assert(std::memcmp(original[row], &pixels[40 + row][80], sizeof(original[row])) == 0);
++            for (int x = 0; x < 64; ++x) assert(pixels[40 + row][x] == 0);
++        }
++
++        // Exercise more independent moves than the region buffer can hold.
++        std::string dots;
++        const auto dotY = [](int i) { return 10 + i / 8 * 55 + i % 2 * 25; };
++        for (int i = 0; i < 32; ++i) {
++            const int x = 10 + i % 8 * 38;
++            dots += "circle 00FF00 " + std::to_string(x) + " " + std::to_string(dotY(i)) + " 6\n";
++            dots += "anim " + std::to_string(i) + " x " + std::to_string(x) + " " +
++                    std::to_string(x + 16) + " 100 linear once 0\n";
++        }
++        overlay.Show(*Parse(dots), 5);
++        lv_refr_now(display);
++        transferred = 0;
++        lv_tick_inc(100);
++        lv_timer_handler();
++        lv_tick_inc(40);
++        lv_timer_handler();  // Allow the display timer to refresh without forcing it.
++        assert(transferred > 0 && transferred < 320 * 240);
++        for (int i = 0; i < 32; ++i) {
++            const int x = 10 + i % 8 * 38;
++            const int y = dotY(i);
++            assert(pixels[y][x] == 0 && pixels[y][x + 16] == 0x07e0);
++        }
++
 +        // Chained animations on the same channel wait for their delay without clobbering the first.
 +        overlay.Show(*Parse("circle 00FF00 100 120 6\n"
 +                            "anim 0 x 20 100 200 linear once 0\n"
@@ -7449,10 +7582,10 @@ index 0000000000000000000000000000000000000000..18ffeec84e6db97b5eb847753c625cc0
 +}
 diff --git a/firmware/tests/show_scene_test.cpp b/firmware/tests/show_scene_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..589186228600cb3479a1f2c0916149d6b2ff6995
+index 0000000000000000000000000000000000000000..0bc87a21a5c2770cc3df8c339a37b3a9cd4e1cef
 --- /dev/null
 +++ b/firmware/tests/show_scene_test.cpp
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,79 @@
 +// SPDX-License-Identifier: MIT
 +#include <stackchan/show/scene.h>
 +#include <cassert>
@@ -7497,6 +7630,8 @@ index 0000000000000000000000000000000000000000..589186228600cb3479a1f2c0916149d6
 +    for (auto bad : {"", "unknown FFC24A 0 0", "circle 123 0 0 1", "circle FFC24A -321 3 4",
 +                     "circle 00GG00 0 0 1", "rect FFC24A 0 0 0 1", "line FFC24A 0 0 320 480 2",
 +                     "label FFC24A 0 0 18 Hello", "label FFC24A 0 0 16", "label FFC24A 0 0 16 Hi\r",
++                     "circle FFC24A 1x 2 3", "circle FFC24A 1 2 3x", "circle FFC24A 1  2 3",
++                     "circle FFC24A 1 2 3\n\n", "label FFC24A 0 0 20hello",
 +                     "label FFC24A 0 0 20 你好", "label FFC24A 0 0 20 \xE2\x80",
 +                     "circle FFC24A 1 2 3\ninvalid", "ring FFC24A 1 2 3 17", "rect FFC24A 1 2 3 4 extra",
 +                     "anim 0 x 0 10 500 linear once 0",

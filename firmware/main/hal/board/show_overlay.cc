@@ -6,6 +6,9 @@
 namespace stackchan::show {
 namespace {
 
+// Montserrat glyphs can extend up to three pixels beyond their advance.
+constexpr int kLabelPad = 3;
+
 const lv_font_t* Font(int size)
 {
     if (size == 16) return &lv_font_montserrat_16;
@@ -21,7 +24,7 @@ lv_area_t Bounds(const Command& cmd)
                 std::max(cmd.x, cmd.x2) + pad, std::max(cmd.y, cmd.y2) + pad};
     }
     if (cmd.kind == Kind::Label) {
-        return {cmd.x, cmd.y, kScreenWidth - 1, cmd.y + Font(cmd.font_size)->line_height - 1};
+        return {cmd.x - kLabelPad, cmd.y, cmd.x + cmd.width - 1 + kLabelPad, cmd.y + cmd.height - 1};
     }
     if (cmd.kind == Kind::Rect) {
         return {cmd.x, cmd.y, cmd.x + cmd.width - 1, cmd.y + cmd.height - 1};
@@ -60,12 +63,41 @@ bool Overlaps(const Animation& a, const Animation& b, Kind kind)
                               : (prop == AnimProp::X || prop == AnimProp::Y);
 }
 
+bool SetValue(Command& cmd, const Animation& anim, int32_t value)
+{
+    bool changed = false;
+    auto assign = [&](int& field, int next) {
+        if (field == next) return;
+        field = next;
+        changed = true;
+    };
+
+    switch (anim.prop) {
+        case AnimProp::X:      assign(cmd.x, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
+        case AnimProp::Y:      assign(cmd.y, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
+        case AnimProp::W:      assign(cmd.width, std::clamp<int>(value, 1, kScreenWidth)); break;
+        case AnimProp::H:      assign(cmd.height, std::clamp<int>(value, 1, kScreenHeight)); break;
+        case AnimProp::Radius: assign(cmd.radius, std::clamp<int>(value, 1, kMaxRadius)); break;
+        case AnimProp::Stroke: assign(cmd.stroke, std::clamp<int>(value, 1, kMaxStroke)); break;
+        case AnimProp::X2:     assign(cmd.x2, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
+        case AnimProp::Y2:     assign(cmd.y2, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
+        case AnimProp::Orbit: {
+            const int nx = anim.cx + OrbitOffset(value + 90, anim.orbit_r);
+            const int ny = anim.cy + OrbitOffset(value, anim.orbit_r);
+            assign(cmd.kind == Kind::Line ? cmd.x2 : cmd.x, nx);
+            assign(cmd.kind == Kind::Line ? cmd.y2 : cmd.y, ny);
+            break;
+        }
+    }
+    return changed;
+}
+
 void Draw(lv_layer_t* layer, const Command& cmd)
 {
     const lv_area_t area = Bounds(cmd);
     // Skip commands outside the current display buffer before allocating draw tasks.
     const auto& buffer = layer->buf_area;
-    if (area.x1 > area.x2 || area.x2 < buffer.x1 || area.x1 > buffer.x2 ||
+    if (area.x2 < buffer.x1 || area.x1 > buffer.x2 ||
         area.y2 < buffer.y1 || area.y1 > buffer.y2) return;
     const lv_color_t color = lv_color_hex(cmd.color);
     if (cmd.kind == Kind::Line) {
@@ -87,7 +119,8 @@ void Draw(lv_layer_t* layer, const Command& cmd)
         label.text = cmd.text.c_str();
         label.color = color;
         label.font = Font(cmd.font_size);
-        label.flag = LV_TEXT_FLAG_EXPAND;
+        label.ofs_x = kLabelPad;
+        label.flag = LV_TEXT_FLAG_FIT;
         lv_draw_label(layer, &label, &area);
         return;
     }
@@ -128,6 +161,7 @@ Overlay::Overlay(lv_obj_t* face) : face_(face)
     lv_obj_add_event_cb(panel_, [](lv_event_t* event) {
         static_cast<Overlay*>(lv_event_get_user_data(event))->Dismiss();
     }, LV_EVENT_CLICKED, this);
+    lv_display_add_event_cb(lv_obj_get_display(panel_), OnRefresh, LV_EVENT_REFR_START, this);
 
     timer_ = lv_timer_create([](lv_timer_t* timer) {
         static_cast<Overlay*>(lv_timer_get_user_data(timer))->Dismiss();
@@ -143,34 +177,53 @@ void Overlay::ApplyAnim(void* var, int32_t value)
     auto& cmd = self->scene_.commands[anim.target];
     const lv_area_t before = Bounds(cmd);
 
-    bool changed = false;
-    auto assign = [&](int& field, int next) {
-        if (field == next) return;
-        field = next;
-        changed = true;
-    };
+    if (SetValue(cmd, anim, value)) {
+        self->Invalidate(before);
+        self->Invalidate(Bounds(cmd));
+    }
+}
 
-    switch (anim.prop) {
-        case AnimProp::X:      assign(cmd.x, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
-        case AnimProp::Y:      assign(cmd.y, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
-        case AnimProp::W:      assign(cmd.width, std::clamp<int>(value, 1, kScreenWidth)); break;
-        case AnimProp::H:      assign(cmd.height, std::clamp<int>(value, 1, kScreenHeight)); break;
-        case AnimProp::Radius: assign(cmd.radius, std::clamp<int>(value, 1, kMaxRadius)); break;
-        case AnimProp::Stroke: assign(cmd.stroke, std::clamp<int>(value, 1, kMaxStroke)); break;
-        case AnimProp::X2:     assign(cmd.x2, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
-        case AnimProp::Y2:     assign(cmd.y2, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
-        case AnimProp::Orbit: {
-            const int nx = anim.cx + OrbitOffset(value + 90, anim.orbit_r);
-            const int ny = anim.cy + OrbitOffset(value, anim.orbit_r);
-            assign(cmd.kind == Kind::Line ? cmd.x2 : cmd.x, nx);
-            assign(cmd.kind == Kind::Line ? cmd.y2 : cmd.y, ny);
-            break;
+void Overlay::Invalidate(lv_area_t area)
+{
+    area.x1 = std::max<int>(area.x1, 0);
+    area.y1 = std::max<int>(area.y1, 0);
+    area.x2 = std::min<int>(area.x2, kScreenWidth - 1);
+    area.y2 = std::min<int>(area.y2, kScreenHeight - 1);
+    if (area.x1 > area.x2 || area.y1 > area.y2) return;
+
+    // Trade up to one extra row of pixels for one fewer LCD transaction.
+    // When full, always expand the region that costs the fewest extra pixels.
+    uint32_t best_cost = dirty_count_ == dirty_.size() ? kScreenWidth * kScreenHeight
+                                                      : lv_area_get_size(&area) + kScreenWidth;
+    size_t best = dirty_count_;
+    lv_area_t merged{};
+    for (size_t i = 0; i < dirty_count_; ++i) {
+        const auto& old = dirty_[i];
+        const lv_area_t joined = {std::min(old.x1, area.x1), std::min(old.y1, area.y1),
+                                  std::max(old.x2, area.x2), std::max(old.y2, area.y2)};
+        const auto cost = lv_area_get_size(&joined) - lv_area_get_size(&old);
+        if (cost == 0) return;
+        if (cost <= best_cost) {
+            best_cost = cost;
+            best = i;
+            merged = joined;
         }
     }
-    if (!changed) return;
-    if (before.x1 <= before.x2) lv_obj_invalidate_area(self->panel_, &before);
-    const auto after = Bounds(cmd);
-    if (after.x1 <= after.x2) lv_obj_invalidate_area(self->panel_, &after);
+    if (best < dirty_count_) {
+        dirty_[best] = merged;
+        return;
+    }
+    dirty_[dirty_count_++] = area;
+    if (dirty_count_ == 1) lv_display_send_event(lv_obj_get_display(panel_), LV_EVENT_REFR_REQUEST, nullptr);
+}
+
+void Overlay::OnRefresh(lv_event_t* event)
+{
+    auto& self = *static_cast<Overlay*>(lv_event_get_user_data(event));
+    for (size_t i = 0; i < self.dirty_count_; ++i) {
+        lv_obj_invalidate_area(self.panel_, &self.dirty_[i]);
+    }
+    self.dirty_count_ = 0;
 }
 
 void Overlay::OnAnimStart(lv_anim_t* a)
@@ -191,9 +244,17 @@ void Overlay::OnAnimStart(lv_anim_t* a)
 void Overlay::StartAnimations()
 {
     auto& animations = scene_.animations;
-    std::stable_sort(animations.begin(), animations.end(), [](const Animation& a, const Animation& b) {
-        return a.delay_ms < b.delay_ms;
-    });
+    // Usually already ordered. Stable insertion needs no temporary heap buffer.
+    for (size_t i = 1; i < animations.size(); ++i) {
+        if (animations[i - 1].delay_ms <= animations[i].delay_ms) continue;
+        const auto anim = animations[i];
+        size_t j = i;
+        while (j > 0 && animations[j - 1].delay_ms > anim.delay_ms) {
+            animations[j] = animations[j - 1];
+            --j;
+        }
+        animations[j] = anim;
+    }
     // LVGL retains each entry's address until its animation is deleted.
     running_.resize(animations.size());
     for (size_t i = 0; i < animations.size(); ++i) {
@@ -204,7 +265,7 @@ void Overlay::StartAnimations()
         if (anim.delay_ms == 0 || std::none_of(animations.begin(), animations.begin() + i, [&](const Animation& other) {
                 return Overlaps(other, anim, kind);
             })) {
-            ApplyAnim(&running_[i], anim.from);
+            SetValue(scene_.commands[anim.target], anim, anim.from);
         }
     }
 
@@ -235,6 +296,7 @@ void Overlay::StopAnimations()
 {
     for (auto& run : running_) lv_anim_delete(&run, ApplyAnim);
     running_.clear();
+    dirty_count_ = 0;
 }
 
 void Overlay::Show(Scene scene, int seconds)
@@ -243,6 +305,14 @@ void Overlay::Show(Scene scene, int seconds)
     // Keep face animations from invalidating the scene on every lip-sync tick.
     lv_obj_add_flag(face_, LV_OBJ_FLAG_HIDDEN);
     scene_ = std::move(scene);
+    // Single-line text and fonts are immutable. Measure once for drawing and invalidation.
+    for (auto& cmd : scene_.commands) {
+        if (cmd.kind != Kind::Label) continue;
+        lv_point_t size;
+        lv_text_get_size(&size, cmd.text.c_str(), Font(cmd.font_size), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+        cmd.width = size.x;
+        cmd.height = size.y;
+    }
     lv_obj_move_foreground(panel_);
     lv_obj_remove_flag(panel_, LV_OBJ_FLAG_HIDDEN);
     StartAnimations();
@@ -265,6 +335,7 @@ void Overlay::Dismiss()
 Overlay::~Overlay()
 {
     Dismiss();
+    lv_display_remove_event_cb_with_user_data(lv_obj_get_display(panel_), OnRefresh, this);
     lv_timer_delete(timer_);
     lv_obj_delete(panel_);
 }

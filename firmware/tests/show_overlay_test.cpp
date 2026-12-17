@@ -12,8 +12,10 @@ int main()
     auto* display = lv_display_create(320, 240);
     static uint16_t pixels[240][320];
     static uint16_t buffer[20][320];
+    static size_t transferred = 0;
     lv_display_set_buffers(display, buffer, nullptr, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, [](lv_display_t* d, const lv_area_t* area, uint8_t* data) {
+        transferred += lv_area_get_size(area);
         const size_t bytes = lv_area_get_width(area) * sizeof(uint16_t);
         for (int y = area->y1; y <= area->y2; ++y) {
             std::memcpy(&pixels[y][area->x1], data, bytes);
@@ -86,6 +88,46 @@ int main()
         assert(pixels[120][20] == 0 && pixels[120][110] == 0x07e0);
         advance(250);
         assert(pixels[120][110] == 0 && pixels[120][200] == 0x07e0);
+
+        // A moving label must erase overhanging glyphs and redraw only its own span.
+        overlay.Show(*Parse("label FFFFFF 10 40 24 j°f\nanim 0 x 10 90 100 linear once 0"), 5);
+        lv_refr_now(display);
+        uint16_t original[32][64];
+        for (int row = 0; row < 32; ++row) {
+            std::memcpy(original[row], pixels[40 + row], sizeof(original[row]));
+        }
+        transferred = 0;
+        lv_tick_inc(100);
+        lv_timer_handler();
+        lv_refr_now(display);
+        assert(transferred > 0 && transferred < 320 * 20);
+        for (int row = 0; row < 32; ++row) {
+            assert(std::memcmp(original[row], &pixels[40 + row][80], sizeof(original[row])) == 0);
+            for (int x = 0; x < 64; ++x) assert(pixels[40 + row][x] == 0);
+        }
+
+        // Exercise more independent moves than the region buffer can hold.
+        std::string dots;
+        const auto dotY = [](int i) { return 10 + i / 8 * 55 + i % 2 * 25; };
+        for (int i = 0; i < 32; ++i) {
+            const int x = 10 + i % 8 * 38;
+            dots += "circle 00FF00 " + std::to_string(x) + " " + std::to_string(dotY(i)) + " 6\n";
+            dots += "anim " + std::to_string(i) + " x " + std::to_string(x) + " " +
+                    std::to_string(x + 16) + " 100 linear once 0\n";
+        }
+        overlay.Show(*Parse(dots), 5);
+        lv_refr_now(display);
+        transferred = 0;
+        lv_tick_inc(100);
+        lv_timer_handler();
+        lv_tick_inc(40);
+        lv_timer_handler();  // Allow the display timer to refresh without forcing it.
+        assert(transferred > 0 && transferred < 320 * 240);
+        for (int i = 0; i < 32; ++i) {
+            const int x = 10 + i % 8 * 38;
+            const int y = dotY(i);
+            assert(pixels[y][x] == 0 && pixels[y][x + 16] == 0x07e0);
+        }
 
         // Chained animations on the same channel wait for their delay without clobbering the first.
         overlay.Show(*Parse("circle 00FF00 100 120 6\n"

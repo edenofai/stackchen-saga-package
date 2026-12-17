@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+from importlib.util import find_spec
 import logging
 from pathlib import Path
 import sys
@@ -18,23 +19,21 @@ SHOW = "self.screen.show"
 class ShowArgs(ToolArgs):
     code: str = Field(
         min_length=1, max_length=8192,
-        description="Lua for a black 320×240 screen (0,0 at top left). "
-                    "Coordinates, including line endpoints, can extend off screen (x -320..639, y -240..479). "
-                    "Off-screen portions are clipped. Up to 64 shapes (each returns a handle): "
-                    "lv.rect(x,y,w,h,color), lv.circle(x,y,radius,color), lv.ring(x,y,radius,color,width), "
-                    "lv.line(x,y,x2,y2,color,width), lv.label(text,x,y,size,color). "
-                    "Optional: color '#RRGGBB' (default '#FFC24A'), width 1–16 (2), label size 16, 20 or 24 (20). "
-                    "Up to 32 native animations (ms 50–30000, delay 0–30000): "
-                    "lv.anim(shape,prop,from,to,ms,ease,mode,delay) animates x, y, w/h (rect), radius (circle/ring), "
-                    "width (ring/line), or x2/y2 (line); defaults ease='ease_in_out', mode='once', delay=0. "
-                    "lv.orbit(shape,cx,cy,r,from_deg,to_deg,ms,ease,mode,delay) orbits x,y (or line x2,y2) around cx,cy "
-                    "(r 1–320, deg -3600..3600, 0°=right, clockwise); defaults ease='linear', mode='loop', delay=0. "
-                    "Easing: linear, ease_in, ease_out, ease_in_out, overshoot, bounce. Mode: once, loop, pingpong. "
-                    "When animations share a property, a later start replaces the earlier animation. "
-                    "For equal delays the last declaration wins. An orbit controls both coordinates together. "
-                    "Use radii 1–160 and single-line labels (≤96 UTF-8 bytes) with printable ASCII, ° or •. "
-                    "Includes math, string.format, string.sub, string.upper, string.lower, string.len, "
-                    "table.insert, table.concat, table.unpack, type and select.",
+        description=(
+            "Lua, black 320×240, origin top left. Clipped x -320..639, y -240..479. "
+            "≤64 shapes return handles. "
+            "lv.rect(x,y,w,h,color), lv.circle(x,y,radius,color), lv.ring(x,y,radius,color,width), "
+            "lv.line(x,y,x2,y2,color,width), lv.label(text,x,y,size,color). "
+            "radius 1..160, color '#RRGGBB' (default '#FFC24A'), width 1..16 (2), size 16/20/24 (20). "
+            "Text ≤96 bytes, printable ASCII plus ° and •. "
+            "≤32 animations. lv.anim(handle,prop,from,to,ms,ease,mode,delay) defaults ease_in_out/once/0. "
+            "prop names a numeric shape arg except size, e.g. 'radius'. "
+            "lv.orbit(handle,cx,cy,r,from_deg,to_deg,ms,ease,mode,delay) defaults linear/loop/0. "
+            "Moves x,y (line x2,y2) together, r 1..320, ±3600°, clockwise from right. "
+            "ms 50..30000, delay 0..30000. Ease linear/ease_in/ease_out/ease_in_out/overshoot/bounce. "
+            "Mode once/loop/pingpong. Per property latest start wins, then last call. "
+            "math, string.{format,sub,upper,lower,len}, table.{insert,concat,unpack}, type, select."
+        ),
     )
     duration: StrictInt = Field(default=10, ge=1, le=30, description="Seconds to display the drawing.")
 
@@ -45,9 +44,15 @@ async def compile_scene(code: str) -> str:
     if len(source) > 8192:
         raise ValueError("Drawing source exceeds 8192 bytes")
     worker = Path(__file__).with_name("_draw.py")
+    # Skip site initialization in each isolated process. Pass the installed
+    # package directory so the worker can still find this environment's Lupa.
+    lupa = find_spec("lupa")
+    if not lupa or not lupa.origin:
+        raise ValueError("Drawing failed")
+    packages = Path(lupa.origin).parent.parent
     try:
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-I", str(worker), env={}, cwd=worker.parent,
+            sys.executable, "-I", "-S", str(worker), str(packages), env={}, cwd=worker.parent,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
     except OSError as exc:
