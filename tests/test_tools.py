@@ -110,9 +110,8 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         toolbox = Toolbox(self.device, self.search)
         look_tool = {t.name: t for t in toolbox.langchain_tools()}["turn_head"]
 
-        rejected = {"isError": True, "content": [{"type": "text", "text": "Move rejected"}]}
-        self.device.rpc.return_value = rejected
-        self.assertEqual(await look_tool.ainvoke({"yaw": 0, "pitch": 20}), rejected)
+        self.device.rpc.return_value = {"isError": True, "content": [{"type": "text", "text": "Move rejected"}]}
+        self.assertEqual(await look_tool.ainvoke({"yaw": 0, "pitch": 20}), {"error": "Move rejected"})
 
         self.device.rpc.side_effect = TimeoutError()
         self.assertEqual(

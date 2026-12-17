@@ -12,7 +12,7 @@ from unittest import mock
 
 from aiohttp import FormData, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from yarl import URL
 import opuslib_next as opus
 
@@ -841,7 +841,6 @@ class ToolRowTest(unittest.TestCase):
         for content, status, note, problem in [
             ('{"message": "You searched the web."}', "success", "You searched the web.", False),
             ('{"error": "No answer"}', "success", "No answer", True),
-            ('{"isError": true, "content": [{"type": "text", "text": "Move rejected"}]}', "success", "Move rejected", True),
             ("Error invoking tool 'search_web' with kwargs {'query': 'weather'} with error:\n"
              " query: bad  input\n Please fix the error and try again.", "error", "query: bad input", True),
             ("Error: search_web is not a valid tool", "error", "Error: search_web is not a valid tool", True),
@@ -859,6 +858,15 @@ class ToolRowTest(unittest.TestCase):
                               ToolMessage('{"error": "' + "x" * 500 + '"}', name="show", tool_call_id="1"))
         self.assertRegex(item["value"], r"^show\(code=local dot = lv\.circle\(160,120,8\) local dot = .*…, duration=5\)$")
         self.assertEqual(item["note"], "x" * (agent.NOTE_WIDTH - 1) + "…")
+
+
+class ToolLogTest(unittest.IsolatedAsyncioTestCase):
+    async def test_malformed_calls_are_logged(self):
+        reply = AIMessage("", invalid_tool_calls=[{"type": "invalid_tool_call", "id": "1", "name": "turn_head",
+                                                   "args": '{"yaw": 30, "pi', "error": None}])
+        with self.assertLogs(level="WARNING") as logs:
+            await agent.ToolLog().aafter_model({"messages": [reply]}, None)
+        self.assertEqual(logs.output, ['WARNING:root:Tool: turn_head({"yaw": 30, "pi) — Malformed arguments'])
 
 
 class TavilyTest(unittest.IsolatedAsyncioTestCase):

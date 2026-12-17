@@ -13,7 +13,7 @@ from aiohttp import WSMsgType
 from . import visemes
 from .audio import Audio, FRAME_BYTES, FRAME_MS, RATE, SAMPLES
 from .camera import Camera
-from .tools import HEAD
+from .tools import HEAD, robot_result
 
 
 # The firmware leaves listening, and can later sleep, only once the server closes the session. XiaoZhi's own
@@ -148,9 +148,7 @@ class Device:
 
     async def call_tool(self, tool, **arguments):
         """Call a firmware tool that answers in JSON, such as self.get_device_status, and return its answer."""
-        result = await self.rpc("tools/call", {"name": tool, "arguments": arguments})
-        if result.get("isError"):
-            raise ValueError(f"{tool} reported an error")
+        result = robot_result(tool, await self.rpc("tools/call", {"name": tool, "arguments": arguments}))
         return json.loads(result["content"][0]["text"])
 
     async def events(self):

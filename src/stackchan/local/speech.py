@@ -141,7 +141,8 @@ class Speech:
             else:
                 self._voice("Hello.", "english", mouth_cues=False)
                 self._voice("你好。", "mandarin", mouth_cues=False)
-            self.ready["tts"] = time.perf_counter() - started
+            # Charsiu's load time has a row of its own.
+            self.ready["tts"] = time.perf_counter() - started - self.ready.get("lipsync", 0)
 
     def _load(self):
         import jieba

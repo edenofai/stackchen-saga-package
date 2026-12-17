@@ -11,6 +11,15 @@ NATIVE_GESTURES = {"nod": "self.robot.nod", "shake_head": "self.robot.shake_head
 YAW, PITCH = (-128, 128), (5, 85)  # head limits in degrees
 
 
+def robot_result(tool: str, result: dict) -> dict:
+    """A firmware tool's MCP result. A reported error raises ValueError with the robot's words, which
+    handle_device_errors returns as {"error": ...} like any other tool failure."""
+    if result.get("isError"):
+        words = " ".join(block.get("text", "") for block in result.get("content", []))
+        raise ValueError(words or f"{tool} reported an error")
+    return result
+
+
 class HeadController:
     """Coordinates head turns and native firmware gestures against one device."""
 
@@ -38,8 +47,8 @@ class HeadController:
         async with self.lock:
             await self._settle()
             try:
-                return await self.device.rpc("tools/call", {"name": HEAD, "arguments": {
-                    "yaw": yaw, "pitch": pitch, "speed": self.HEAD_SPEED}})
+                return robot_result(HEAD, await self.device.rpc("tools/call", {"name": HEAD, "arguments": {
+                    "yaw": yaw, "pitch": pitch, "speed": self.HEAD_SPEED}}))
             finally:  # a timed-out or interrupted command may also have started moving the head
                 self.still_at = asyncio.get_running_loop().time() + self.HEAD_SETTLE
 

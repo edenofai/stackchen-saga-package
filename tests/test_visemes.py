@@ -291,6 +291,15 @@ class FishSynthesisTest(unittest.TestCase):
         self.assertEqual(self.speech._synthesize("こんにちは。", "english"), expected)
         aligner.g2p.assert_called_once_with("Hello.")
 
+    def test_lip_sync_load_time_is_not_counted_as_synthesis(self):
+        tts = SimpleNamespace(load=lambda path: self.fish)
+        with (mock.patch.dict(sys.modules, {"mlx_audio.tts": tts}),
+              mock.patch("stackchan.local.speech.local_model", return_value=self.speech.root),
+              mock.patch("stackchan.local.speech.Charsiu"),
+              mock.patch("stackchan.local.speech.time.perf_counter", side_effect=[0, 1, 5, 6])):
+            self.speech._load_tts(FISH_MODEL, warmup=True)  # Charsiu loads from 1 s to 5 s of 6 s in all
+        self.assertEqual(self.speech.ready, {"lipsync": 4, "tts": 2})
+
     def test_unavailable_aligner_does_not_block_fish_startup(self):
         settings.speech.fish_voice = ""
         tts = SimpleNamespace(load=lambda path: self.fish)

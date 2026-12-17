@@ -24,8 +24,6 @@ def make_turn_head(ctx: ToolContext) -> BaseTool:
         Initial center position is yaw=0, pitch=5.
         """
         result = await ctx.head.look(yaw=yaw, pitch=pitch)
-        if result.get("isError"):
-            return result
         return {**result, "message": TURN_HEAD_SUCCESS_MESSAGE.format(yaw=yaw, pitch=pitch)}
 
     return turn_head

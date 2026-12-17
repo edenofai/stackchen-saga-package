@@ -8,7 +8,7 @@ from langchain_core.tools import BaseTool
 from ..camera import CAMERA
 from ..settings import Tools
 from ._base import ToolContext, ToolEntry, tool_schema
-from ._head import HEAD, NATIVE_GESTURES, HeadController
+from ._head import HEAD, NATIVE_GESTURES, HeadController, robot_result
 from .camera import make_take_photo
 from .express import make_express
 from .head import make_turn_head

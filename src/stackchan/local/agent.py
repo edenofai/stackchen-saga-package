@@ -99,6 +99,12 @@ class ToolLog(AgentMiddleware):
     """Log each tool call once, with its result. A successful speak is left out: its words are logged as the
     reply, as "Heard" is."""
 
+    async def aafter_model(self, state, runtime):
+        # create_agent never runs a call whose arguments the model left malformed; it only tells the model.
+        for call in state["messages"][-1].invalid_tool_calls:
+            args = shorten(call.get("args") or "", ARG_WIDTH)
+            announce(row("Tool", f"{call.get('name')}({args})", "Malformed arguments", problem=True))
+
     async def awrap_tool_call(self, request, handler):
         result = await handler(request)
         if isinstance(result, ToolMessage):
@@ -137,8 +143,8 @@ def shorten(value, width):
 
 
 def outcome(result):
-    """(failed, note) for a tool's ToolMessage. Tools return {"error": ...}, or a robot's {"isError": true, ...}
-    for a rejected move; a call the model got wrong comes back with status "error"."""
+    """(failed, note) for a tool's ToolMessage. Tools return {"error": ...} when they fail; a call the model got
+    wrong comes back with status "error"."""
     if result.status == "error":  # LangGraph's "Error invoking tool 'x' with kwargs {...} with error:\n ... Please fix..."
         detail = result.text.partition(" with error:")[2].removesuffix("Please fix the error and try again.")
         return True, detail or result.text
@@ -148,8 +154,6 @@ def outcome(result):
         data = None  # speak() returns its words, which "Replied" logs
     if not isinstance(data, dict):
         return False, None
-    if data.get("isError"):
-        return True, " ".join(block.get("text", "") for block in data.get("content") or [])
     return bool(data.get("error")), data.get("error") or data.get("message")
 
 
