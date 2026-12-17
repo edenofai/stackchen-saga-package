@@ -133,14 +133,7 @@ void AudioService::Start() {
         },
         "audio_input", 2048 * 3, this, 8, &audio_input_task_handle_, 0);
 
-    /* Start the audio output task */
-    xTaskCreate(
-        [](void* arg) {
-            AudioService* audio_service = (AudioService*)arg;
-            audio_service->AudioOutputTask();
-            vTaskDelete(NULL);
-        },
-        "audio_output", 2048 * 2, this, 4, &audio_output_task_handle_);
+    constexpr int kOutputStackSize = 2048 * 2;
 #else
     /* Start the audio input task */
     xTaskCreate(
@@ -151,25 +144,25 @@ void AudioService::Start() {
         },
         "audio_input", 2048 * 2, this, 8, &audio_input_task_handle_);
 
-    /* Start the audio output task */
+    constexpr int kOutputStackSize = 2048;
+#endif
+
+    // Keep both playback tasks above display and motion (priority 3).
     xTaskCreate(
         [](void* arg) {
             AudioService* audio_service = (AudioService*)arg;
             audio_service->AudioOutputTask();
             vTaskDelete(NULL);
         },
-        "audio_output", 2048, this, 4, &audio_output_task_handle_);
-#endif
+        "audio_output", kOutputStackSize, this, 5, &audio_output_task_handle_);
 
-    /* Start the opus codec task. It runs above StackChan's display and motion tasks (priority 3)
-       so that face redraws cannot starve playback; it needs only a few ms per frame. */
     xTaskCreate(
         [](void* arg) {
             AudioService* audio_service = (AudioService*)arg;
             audio_service->OpusCodecTask();
             vTaskDelete(NULL);
         },
-        "opus_codec", 2048 * 12, this, 4, &opus_codec_task_handle_);
+        "opus_codec", 2048 * 12, this, 5, &opus_codec_task_handle_);
 }
 
 void AudioService::Stop() {
@@ -388,16 +381,14 @@ void AudioService::OpusCodecTask() {
         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
         audio_queue_cv_.wait(lock, [this]() {
             return service_stopped_.load() || !audio_encode_queue_.empty() ||
-                   (!audio_decode_queue_.empty() &&
-                    audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE);
+                   (!audio_decode_queue_.empty() && !audio_playback_queue_.full());
         });
         if (service_stopped_.load()) {
             break;
         }
 
         /* Decode the audio from decode queue */
-        if (!audio_decode_queue_.empty() &&
-            audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE) {
+        if (!audio_decode_queue_.empty() && !audio_playback_queue_.full()) {
             auto packet = std::move(audio_decode_queue_.front());
             audio_decode_queue_.pop_front();
             decode_in_flight_ = true;

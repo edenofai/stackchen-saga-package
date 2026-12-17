@@ -89,6 +89,32 @@ int main()
         advance(250);
         assert(pixels[120][110] == 0 && pixels[120][200] == 0x07e0);
 
+        // Speech limits redraws, while the animation clock keeps running.
+        overlay.SetSpeaking(true);
+        overlay.Show(*Parse("circle 00FF00 20 120 5\nanim 0 x 20 120 100 linear once 0"), 5);
+        lv_refr_now(display);
+        transferred = 0;
+        advance(66);
+        assert(transferred == 0 && pixels[120][20] == 0x07e0);
+        advance(1);
+        assert(transferred > 0 && pixels[120][20] == 0);
+        transferred = 0;
+        advance(50);
+        assert(transferred == 0 && lv_anim_count_running() == 0);
+        lv_tick_inc(40);
+        lv_timer_handler();  // The last frame must arrive without a forced refresh.
+        assert(pixels[120][120] == 0x07e0 && pixels[120][70] == 0);
+
+        // Returning to listening restores normal cadence on the same drawing.
+        overlay.Show(*Parse("circle 00FF00 20 120 5\nanim 0 x 20 120 100 linear once 0"), 5);
+        lv_refr_now(display);
+        transferred = 0;
+        advance(40);
+        assert(transferred == 0);
+        overlay.SetSpeaking(false);
+        lv_refr_now(display);
+        assert(transferred > 0 && pixels[120][20] == 0);
+
         // A moving label must erase overhanging glyphs and redraw only its own span.
         overlay.Show(*Parse("label FFFFFF 10 40 24 j°f\nanim 0 x 10 90 100 linear once 0"), 5);
         lv_refr_now(display);

@@ -10,9 +10,7 @@ import opuslib_next as opus
 
 RATE = 24000  # Kokoro's output rate and the robot's speaker rate
 MIC_RATE = 16000  # microphone decode rate for WebRTC VAD, Qwen3-ASR, and ECAPA-TDNN
-# The device decodes whatever frame length the server's hello announces. It keeps two decoded
-# frames ready for the speaker, so 120 ms frames give it 240 ms of cushion when its decoder
-# (a low-priority task) is starved by the face animation, and half as many packets to receive.
+# The Saga speaker queue holds four decoded frames, up to 480 ms at this packet size.
 FRAME_MS = 120
 SAMPLES = RATE * FRAME_MS // 1000
 FRAME_BYTES = SAMPLES * 2

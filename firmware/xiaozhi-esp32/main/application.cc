@@ -1007,48 +1007,19 @@ void Application::HandleStopListeningEvent() {
 }
 
 void Application::HandleWakeWordDetectedEvent() {
-    if (!protocol_) {
-        return;
-    }
-
-    auto state = GetDeviceState();
-    auto wake_word = audio_service_.GetLastWakeWord();
-    ESP_LOGI(TAG, "Wake word detected: %s (state: %d)", wake_word.c_str(), (int)state);
-
-    if (state == kDeviceStateIdle) {
-        BeginWakeWordInvoke(wake_word);
-    } else if (state == kDeviceStateNotifying) {
-        StopNotification();
-        BeginWakeWordInvoke(wake_word);
-    } else if (state == kDeviceStateSpeaking || state == kDeviceStateListening) {
-        AbortSpeaking(kAbortReasonWakeWordDetected);
-        // Clear send queue to avoid sending residues to server
-        while (audio_service_.PopPacketFromSendQueue())
-            ;
-
-        if (state == kDeviceStateListening) {
-            protocol_->SendStartListening(GetDefaultListeningMode());
-            audio_service_.ResetDecoder();
-            audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
-            // Re-enable wake word detection as it was stopped by the detection itself
-            audio_service_.EnableWakeWordDetection(true);
-        } else {
-            // Play popup sound and start listening again
-            play_popup_on_listening_ = true;
-            SetListeningMode(GetDefaultListeningMode());
-        }
-    } else if (state == kDeviceStateActivating) {
-        // Restart the activation check if the wake word is detected during activation
-        SetDeviceState(kDeviceStateIdle);
+    // A tap may already have started a conversation while the wake event was queued.
+    if (GetDeviceState() == kDeviceStateIdle) {
+        BeginWakeWordInvoke(audio_service_.GetLastWakeWord());
     }
 }
 
 void Application::BeginWakeWordInvoke(const std::string& wake_word) {
     // Use the same state transition for an existing channel and a fresh connection.
     if (!protocol_ || !SetDeviceState(kDeviceStateConnecting)) {
-        // Wake word detection was stopped by the detection itself; restore it
-        // so the device does not become unresponsive to wake words.
-        audio_service_.EnableWakeWordDetection(true);
+        // The detector stops itself on a match.
+        if (GetDeviceState() == kDeviceStateIdle) {
+            audio_service_.EnableWakeWordDetection(true);
+        }
         return;
     }
 
@@ -1088,8 +1059,12 @@ void Application::HandleStateChangedEvent() {
     auto led = board.GetLed();
     led->OnStateChanged();
 
+    // Voice wakes stop the detector themselves. Touch and notification starts do not.
+    if (new_state != kDeviceStateIdle && audio_service_.IsWakeWordRunning()) {
+        audio_service_.EnableWakeWordDetection(false);
+    }
+
     switch (new_state) {
-        case kDeviceStateUnknown:
         case kDeviceStateIdle:
             // Keep a just-raised network error visible. SetDeviceState(idle)
             // queues STATE_CHANGED after Alert(), and the idle handler would
@@ -1111,23 +1086,12 @@ void Application::HandleStateChangedEvent() {
 #endif
             break;
         case kDeviceStateListening:
-            last_voice_us_ = esp_timer_get_time();
-            display->SetStatus(Lang::Strings::LISTENING);
-            display->SetEmotion("neutral");
-
-            // Make sure the audio processor is running
-            if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
-                // For auto mode, wait for the playback queue to drain before enabling
-                // voice processing. This prevents audio truncation when STOP arrives
-                // late due to network jitter. Instead of blocking the main loop here,
-                // defer the start until MAIN_EVENT_PLAYBACK_DRAINED arrives.
-                if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
-                    pending_listening_start_ = true;
-                } else {
-                    StartListeningAudio();
-                }
+            // STOP arrives before the last queued frames play. Keep the speaking UI
+            // and drawing budget until the speaker drains, without blocking the main loop.
+            if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
+                pending_listening_start_ = true;
             } else {
-                ConfigureWakeWordForListening();
+                StartListeningAudio();
             }
             break;
         case kDeviceStateSpeaking:
@@ -1135,8 +1099,6 @@ void Application::HandleStateChangedEvent() {
 
             if (listening_mode_ != kListeningModeRealtime) {
                 audio_service_.EnableVoiceProcessing(false);
-                // Only AFE wake word can be detected in speaking mode
-                audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
             }
             audio_service_.ResetDecoder();
             break;
@@ -1144,11 +1106,9 @@ void Application::HandleStateChangedEvent() {
             display->SetStatus(Lang::Strings::SPEAKING);
             if (battery_request_id_) display->SetEmotion("sad");
             audio_service_.EnableVoiceProcessing(false);
-            audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
             break;
         case kDeviceStateWifiConfiguring:
             audio_service_.EnableVoiceProcessing(false);
-            audio_service_.EnableWakeWordDetection(false);
             break;
         default:
             // Do nothing
@@ -1163,27 +1123,14 @@ void Application::StartListeningAudio() {
         return;
     }
 
-    // Send the start listening command
-    protocol_->SendStartListening(listening_mode_);
-    audio_service_.EnableVoiceProcessing(true);
-
-    ConfigureWakeWordForListening();
-
-    // Play popup sound after ResetDecoder (in EnableVoiceProcessing) has been called
-    if (play_popup_on_listening_) {
-        play_popup_on_listening_ = false;
-        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    last_voice_us_ = esp_timer_get_time();
+    auto display = Board::GetInstance().GetDisplay();
+    display->SetStatus(Lang::Strings::LISTENING);
+    display->SetEmotion("neutral");
+    if (!audio_service_.IsAudioProcessorRunning()) {
+        protocol_->SendStartListening(listening_mode_);
+        audio_service_.EnableVoiceProcessing(true);
     }
-}
-
-void Application::ConfigureWakeWordForListening() {
-#ifdef CONFIG_WAKE_WORD_DETECTION_IN_LISTENING
-    // Enable wake word detection in listening mode (configured via Kconfig)
-    audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
-#else
-    // Disable wake word detection in listening mode
-    audio_service_.EnableWakeWordDetection(false);
-#endif
 }
 
 bool Application::BatteryGap() {
@@ -1290,8 +1237,6 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
     auto& board = Board::GetInstance();
     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
     audio_service_.EnableVoiceProcessing(false);
-    audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
-    audio_service_.ReleaseWakeWordResources();
     while (audio_service_.PopPacketFromSendQueue()) {
         // Discard microphone audio left over from a previous conversation.
     }
@@ -1301,6 +1246,8 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
         return;
     }
 
+    audio_service_.EnableWakeWordDetection(false);
+    audio_service_.ReleaseWakeWordResources();
     audio_service_.ResetDecoder();
     uint32_t playback_id = ++notification_playback_id_;
     if (playback_id == 0) {

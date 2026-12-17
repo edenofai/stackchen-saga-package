@@ -526,6 +526,7 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
 
     if (!lock) return;
     const bool speaking = strcmp(status, Lang::Strings::SPEAKING) == 0;
+    if (drawing_) drawing_->SetSpeaking(speaking);
     // HTTP notifications carry plain audio even when the open voice channel supplies mouth poses.
     const bool animate_mouth = speaking && (Application::GetInstance().GetDeviceState() == kDeviceStateNotifying ||
                                             !lipsync::Visemes().enabled());

@@ -20,9 +20,24 @@ class SagaReleaseTest(unittest.TestCase):
         repos = json.loads((ROOT / "firmware/repos.json").read_text())
         self.assertNotIn("xiaozhi-esp32", [repo["path"] for repo in repos])
 
-    def test_preserves_speech_priority(self):
+    def test_playback_priority_and_capacity(self):
         audio = (XIAOZHI / "audio/audio_service.cc").read_text()
-        self.assertRegex(audio, r'"opus_codec",[^,]+, this, 4, &opus_codec_task_handle_\);')
+        for task in ("opus_codec", "audio_output"):
+            self.assertRegex(audio, rf'"{task}",[^,]+, this, 5, &{task}_task_handle_\);')
+        header = (XIAOZHI / "audio/audio_service.h").read_text()
+        self.assertRegex(header, r"#define MAX_PLAYBACK_TASKS_IN_QUEUE 4\b")
+
+    def test_wake_detection_only_in_standby(self):
+        app = (XIAOZHI / "application.cc").read_text()
+        handler = app.split("void Application::HandleWakeWordDetectedEvent()", 1)[1].split("\n}", 1)[0]
+        self.assertIn("if (GetDeviceState() == kDeviceStateIdle)", handler)
+        self.assertNotIn("AbortSpeaking", handler)
+        change = app.split("void Application::HandleStateChangedEvent()", 1)[1].split("\n}", 1)[0]
+        self.assertIn("new_state != kDeviceStateIdle && audio_service_.IsWakeWordRunning()", change)
+        self.assertIn("EnableWakeWordDetection(false)", change.split("switch (new_state)", 1)[0])
+        idle = change.split("case kDeviceStateIdle:", 1)[1].split("break;", 1)[0]
+        self.assertIn("EnableWakeWordDetection(true)", idle)
+        self.assertNotIn("EnableWakeWordDetection(", change.split(idle, 1)[1])
 
     def test_negotiates_lip_sync_by_the_name_the_bridge_answers(self):
         protocol = (XIAOZHI / "protocols/websocket_protocol.cc").read_text()
@@ -55,7 +70,11 @@ class SagaReleaseTest(unittest.TestCase):
         self.assertIn('display->SetChatMessage("system", "");', after)
         self.assertIn("SetDeviceState(kDeviceStateIdle)", after)
         listening = app.split("case kDeviceStateListening:", 1)[1].split("break;", 1)[0]
-        self.assertIn('display->SetEmotion("neutral");', listening)
+        self.assertIn("pending_listening_start_ = true;", listening)
+        self.assertIn("StartListeningAudio();", listening)
+        start = app.split("void Application::StartListeningAudio()", 1)[1].split("\n}", 1)[0]
+        self.assertIn("display->SetStatus(Lang::Strings::LISTENING);", start)
+        self.assertIn('display->SetEmotion("neutral");', start)
 
     def test_bridge_connect_retries_before_reporting_the_error(self):
         protocol = (XIAOZHI / "protocols/websocket_protocol.cc").read_text()

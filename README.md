@@ -98,6 +98,8 @@ The console remembers your model and **Reasoning** level for each provider. For 
 
 Try “Draw the solar system and explain it” or “Show me a bar chart of 3, 8 and 5 without speaking.” With **Settings → Tools → Show** enabled, Adam can also choose a drawing when it helps explain an answer. The drawing replaces his face for 10 seconds by default. Tap it to dismiss it without interrupting speech. A new drawing replaces the previous one.
 
+Adam checks for the wake phrase only in standby. During a conversation, wait for him to finish or tap his face to interrupt. Animated drawings refresh at up to 15 FPS while he speaks and return to their usual refresh rate when he starts listening.
+
 Use the bridge and [firmware](firmware/README.md) from this checkout. After updating, run `uv sync --locked --python 3.14` and restart the bridge. Older robots that don’t advertise `self.screen.show` continue to work without drawings.
 
 The Mac runs each short Lua drawing in a separate process with a restricted environment and limits on memory, time and instructions. Only drawing commands go to the robot. The [drawing API](src/stackchan/tools/show.py) supports rectangles, circles, rings, lines, short labels, and native LVGL animations (`lv.anim`, `lv.orbit`) on a black 320 × 240 screen. Drawings can extend past any edge and are clipped to the screen. Labels accept printable ASCII, the degree sign (°) and the bullet (•).

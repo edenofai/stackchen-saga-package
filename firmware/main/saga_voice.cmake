@@ -17,8 +17,9 @@ function(saga_voice_function path signature output)
 endfunction()
 
 saga_voice_function("${XIAOZHI_MAIN_DIR}/audio/audio_service.cc" "void AudioService::Start()" audio_start)
-if(NOT audio_start MATCHES "\"opus_codec\",[^,]+,this,4,&opus_codec_task_handle_\\)")
-    message(FATAL_ERROR "Saga requires Opus task priority 4. Check the applied XiaoZhi patch.")
+if(NOT audio_start MATCHES "\"opus_codec\",[^,]+,this,5,&opus_codec_task_handle_\\)" OR
+   NOT audio_start MATCHES "\"audio_output\",[^,]+,this,5,&audio_output_task_handle_\\)")
+    message(FATAL_ERROR "Saga requires Opus and speaker task priority 5. Check the applied XiaoZhi patch.")
 endif()
 
 saga_voice_function("${CMAKE_CURRENT_LIST_DIR}/stackchan/motion/servo.cpp" "void Servo::update()" servo_update)

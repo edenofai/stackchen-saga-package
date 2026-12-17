@@ -157,7 +157,7 @@ index d118f7eb6d3b92470835f63d9b8e11e00223feea..0b869c20f27169d306a61fff3cf1f3c4
  target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>)
  
 diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
-index c19aa66358fa37d8b234522c9a4592792b4e1b42..a0cab65871d65a1acf605b2a99029e192be6a70f 100644
+index c19aa66358fa37d8b234522c9a4592792b4e1b42..2b09678572b6c9738bcd42cfff8f3b3e9a2e764c 100644
 --- a/firmware/main/Kconfig.projbuild
 +++ b/firmware/main/Kconfig.projbuild
 @@ -1,5 +1,12 @@
@@ -173,7 +173,24 @@ index c19aa66358fa37d8b234522c9a4592792b4e1b42..a0cab65871d65a1acf605b2a99029e19
  config STACKCHAN_SERVER_URL
      string "StackChan server base URL"
      default "http://47.113.125.164:12800"
-@@ -764,6 +771,14 @@ config USE_AUDIO_PROCESSOR
+@@ -745,16 +752,6 @@ config SEND_WAKE_WORD_DATA
+     help
+         Send wake word data to the server as the first message of the conversation and wait for response
+ 
+-config WAKE_WORD_DETECTION_IN_LISTENING
+-    bool "Enable Wake Word Detection in Listening Mode"
+-    default n
+-    depends on USE_AFE_WAKE_WORD || USE_CUSTOM_WAKE_WORD
+-    help
+-        Enable wake word detection while in listening mode.
+-        When enabled, the device can detect wake word during listening,
+-        which allows interrupting the current conversation.
+-        When disabled (default), wake word detection is turned off during listening.
+-
+ config USE_AUDIO_PROCESSOR
+     bool "Enable AFE Audio Processing"
+     default y
+@@ -764,6 +761,14 @@ config USE_AUDIO_PROCESSOR
          is not enabled because this project does not provide an NSNet model.
          Requires ESP32-S3, ESP32-P4, or ESP32-S31 with PSRAM.
  
@@ -384,10 +401,10 @@ index aab08f04d2c47bb8e4ebcf9543fad43c43975591..0a266bbbba7aebc5e27f03867685b4a5
  uint8_t board_get_backlight_brightness();
 diff --git a/firmware/main/hal/board/show_overlay.cc b/firmware/main/hal/board/show_overlay.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b1ae0bed6c91560b1f41826b31e6ca288db9f835
+index 0000000000000000000000000000000000000000..2817750fc37c9d6793b5dc7ba2d80e6d8aed9b0b
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.cc
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,354 @@
 +// SPDX-License-Identifier: MIT
 +#include "show_overlay.h"
 +#include <algorithm>
@@ -610,6 +627,16 @@ index 0000000000000000000000000000000000000000..b1ae0bed6c91560b1f41826b31e6ca28
 +void Overlay::OnRefresh(lv_event_t* event)
 +{
 +    auto& self = *static_cast<Overlay*>(lv_event_get_user_data(event));
++    if (!self.dirty_count_) return;
++
++    // LVGL keeps advancing the animations. Batch their damage until the next
++    // speech frame, including a final value with no more animation callbacks.
++    constexpr uint32_t kSpeechFrameMs = (1000 + 14) / 15;
++    if (self.speaking_ && lv_tick_elaps(self.last_frame_ms_) < kSpeechFrameMs) {
++        lv_display_send_event(lv_obj_get_display(self.panel_), LV_EVENT_REFR_REQUEST, nullptr);
++        return;
++    }
++    self.last_frame_ms_ = lv_tick_get();
 +    for (size_t i = 0; i < self.dirty_count_; ++i) {
 +        lv_obj_invalidate_area(self.panel_, &self.dirty_[i]);
 +    }
@@ -705,6 +732,7 @@ index 0000000000000000000000000000000000000000..b1ae0bed6c91560b1f41826b31e6ca28
 +    }
 +    lv_obj_move_foreground(panel_);
 +    lv_obj_remove_flag(panel_, LV_OBJ_FLAG_HIDDEN);
++    last_frame_ms_ = lv_tick_get();
 +    StartAnimations();
 +    lv_obj_invalidate(panel_);
 +    lv_timer_set_period(timer_, seconds * 1000);
@@ -733,10 +761,10 @@ index 0000000000000000000000000000000000000000..b1ae0bed6c91560b1f41826b31e6ca28
 +}  // namespace stackchan::show
 diff --git a/firmware/main/hal/board/show_overlay.h b/firmware/main/hal/board/show_overlay.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6614a738e16142854442b235804071a39a8f4559
+index 0000000000000000000000000000000000000000..f50bd8223a6fa474d3e3ec6a171cbac0d88c3a66
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,49 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +
@@ -755,6 +783,7 @@ index 0000000000000000000000000000000000000000..6614a738e16142854442b235804071a3
 +    Overlay(const Overlay&) = delete;
 +    Overlay& operator=(const Overlay&) = delete;
 +    void Show(Scene scene, int seconds);
++    void SetSpeaking(bool speaking) { speaking_ = speaking; }
 +    void Dismiss();
 +    ~Overlay();
 +
@@ -780,6 +809,8 @@ index 0000000000000000000000000000000000000000..6614a738e16142854442b235804071a3
 +    // Exceeding LVGL's own 32-area queue forces a full refresh.
 +    std::array<lv_area_t, kScreenHeight / 20> dirty_;
 +    size_t dirty_count_ = 0;
++    bool speaking_ = false;
++    uint32_t last_frame_ms_ = 0;
 +};
 +
 +}  // namespace stackchan::show
@@ -1055,7 +1086,7 @@ index 8dba5d354158adf7a338f2c9234c6c697495aee9..db09ab30a4fe202307befcd330c67a77
      {
          return std::unique_lock<std::recursive_mutex>(capture_mutex_, std::try_to_lock);
 diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
-index b43b89394ba55cb527c3da0db63e277f58ae2aa1..4e67ec4cc39205d51216fe03c77e108da59acd7d 100644
+index b43b89394ba55cb527c3da0db63e277f58ae2aa1..116e07ca1ee2c78db5a904d2d588e15678735573 100644
 --- a/firmware/main/hal/board/stackchan_display.cc
 +++ b/firmware/main/hal/board/stackchan_display.cc
 @@ -4,6 +4,8 @@
@@ -1345,7 +1376,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..4e67ec4cc39205d51216fe03c77e108d
  bool hal_bridge::is_xiaozhi_ready()
  {
      return _is_xiaozhi_ready;
-@@ -492,80 +524,53 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
+@@ -492,80 +524,54 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
  
      DisplayLockGuard lock(this);
  
@@ -1353,6 +1384,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..4e67ec4cc39205d51216fe03c77e108d
 -    bool is_listening = false;
 +    if (!lock) return;
 +    const bool speaking = strcmp(status, Lang::Strings::SPEAKING) == 0;
++    if (drawing_) drawing_->SetSpeaking(speaking);
 +    // HTTP notifications carry plain audio even when the open voice channel supplies mouth poses.
 +    const bool animate_mouth = speaking && (Application::GetInstance().GetDeviceState() == kDeviceStateNotifying ||
 +                                            !lipsync::Visemes().enabled());
@@ -1732,10 +1764,10 @@ index 7a1f65054ddec84bc16528c78d77a44017f8977b..93586a4486a92a857eff9636b0b43de2
    espressif/esp_lcd_co5300: ^2.0.3
 diff --git a/firmware/main/saga_voice.cmake b/firmware/main/saga_voice.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..9353301f431e55c5b86bf3cadcc0daab7c984054
+index 0000000000000000000000000000000000000000..ab80c88fea77b58c7c55d2029fff0ce8cd76eeec
 --- /dev/null
 +++ b/firmware/main/saga_voice.cmake
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,36 @@
 +# Check the compiler inputs, including the separately patched XiaoZhi dependency.
 +# Watch both files so an incremental Ninja build repeats the checks after an edit.
 +function(saga_voice_function path signature output)
@@ -1755,8 +1787,9 @@ index 0000000000000000000000000000000000000000..9353301f431e55c5b86bf3cadcc0daab
 +endfunction()
 +
 +saga_voice_function("${XIAOZHI_MAIN_DIR}/audio/audio_service.cc" "void AudioService::Start()" audio_start)
-+if(NOT audio_start MATCHES "\"opus_codec\",[^,]+,this,4,&opus_codec_task_handle_\\)")
-+    message(FATAL_ERROR "Saga requires Opus task priority 4. Check the applied XiaoZhi patch.")
++if(NOT audio_start MATCHES "\"opus_codec\",[^,]+,this,5,&opus_codec_task_handle_\\)" OR
++   NOT audio_start MATCHES "\"audio_output\",[^,]+,this,5,&audio_output_task_handle_\\)")
++    message(FATAL_ERROR "Saga requires Opus and speaker task priority 5. Check the applied XiaoZhi patch.")
 +endif()
 +
 +saga_voice_function("${CMAKE_CURRENT_LIST_DIR}/stackchan/motion/servo.cpp" "void Servo::update()" servo_update)
@@ -4127,7 +4160,7 @@ index 0000000000000000000000000000000000000000..a84cb4fd9c9c091cdaee65e1f0ea8fd0
 +
 +}  // namespace stackchan::show
 diff --git a/firmware/patches/xiaozhi-esp32.patch b/firmware/patches/xiaozhi-esp32.patch
-index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7d3583529 100644
+index 1bad4f51c78e28af194daae348cb669d75b6fc30..6661b545d053236ab41a0e18557bb1ecc9e44b35 100644
 --- a/firmware/patches/xiaozhi-esp32.patch
 +++ b/firmware/patches/xiaozhi-esp32.patch
 @@ -1,5 +1,24 @@
@@ -4152,7 +4185,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +          "aec": true
  diff --git a/main/application.cc b/main/application.cc
 -index 31de205..50096d8 100644
-+index 31de2051456cbea1be06d338ebb5c04df7966fe3..ae6dd94613d2896ca52e50a241145ceed0c5c8b9 100644
++index 31de2051456cbea1be06d338ebb5c04df7966fe3..135e83707f8da78a164f322a76c32b1b1e86b7d0 100644
  --- a/main/application.cc
  +++ b/main/application.cc
  @@ -1,4 +1,5 @@
@@ -4264,7 +4297,8 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +         }
 +         retry_count = 0;
 +-        retry_delay = 10;  // Reset retry delay
-+ 
+  
+-         // No new version, mark the current version as valid
 +         if (ota_->HasNewVersion()) {
 +-            if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
 +-                return;  // This line will never be reached after reboot
@@ -4273,8 +4307,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 ++            ESP_LOGI(TAG, "Skipping startup firmware update to %s. Use Setup to update manually.",
 ++                     ota_->GetFirmwareVersion().c_str());
 +         }
-  
--         // No new version, mark the current version as valid
++ 
 +-        // No new version, mark the current version as valid
           ota_->MarkCurrentVersionValid();
  -        if (!ota_->HasActivationCode() && !ota_->HasActivationChallenge()) {
@@ -4345,7 +4378,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
       protocol_->Start();
   }
   
-@@ -70,27 +246,489 @@ index 31de205..50096d8 100644
+@@ -70,27 +246,630 @@ index 31de205..50096d8 100644
   void Application::Alert(const char* status, const char* message, const char* emotion,
                           const std::string_view& sound) {
       ESP_LOGW(TAG, "Alert [%s] %s: %s", emotion, status, message);
@@ -4522,7 +4555,47 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
               return;
           }
 +         SetListeningMode(kListeningModeManualStop);
-+@@ -932,23 +1044,19 @@ void Application::HandleWakeWordDetectedEvent() {
++@@ -895,60 +1007,27 @@ void Application::HandleStopListeningEvent() {
++ }
++ 
++ void Application::HandleWakeWordDetectedEvent() {
++-    if (!protocol_) {
++-        return;
++-    }
++-
++-    auto state = GetDeviceState();
++-    auto wake_word = audio_service_.GetLastWakeWord();
++-    ESP_LOGI(TAG, "Wake word detected: %s (state: %d)", wake_word.c_str(), (int)state);
++-
++-    if (state == kDeviceStateIdle) {
++-        BeginWakeWordInvoke(wake_word);
++-    } else if (state == kDeviceStateNotifying) {
++-        StopNotification();
++-        BeginWakeWordInvoke(wake_word);
++-    } else if (state == kDeviceStateSpeaking || state == kDeviceStateListening) {
++-        AbortSpeaking(kAbortReasonWakeWordDetected);
++-        // Clear send queue to avoid sending residues to server
++-        while (audio_service_.PopPacketFromSendQueue())
++-            ;
++-
++-        if (state == kDeviceStateListening) {
++-            protocol_->SendStartListening(GetDefaultListeningMode());
++-            audio_service_.ResetDecoder();
++-            audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
++-            // Re-enable wake word detection as it was stopped by the detection itself
++-            audio_service_.EnableWakeWordDetection(true);
++-        } else {
++-            // Play popup sound and start listening again
++-            play_popup_on_listening_ = true;
++-            SetListeningMode(GetDefaultListeningMode());
++-        }
++-    } else if (state == kDeviceStateActivating) {
++-        // Restart the activation check if the wake word is detected during activation
++-        SetDeviceState(kDeviceStateIdle);
+++    // A tap may already have started a conversation while the wake event was queued.
+++    if (GetDeviceState() == kDeviceStateIdle) {
+++        BeginWakeWordInvoke(audio_service_.GetLastWakeWord());
++     }
 + }
 + 
 + void Application::BeginWakeWordInvoke(const std::string& wake_word) {
@@ -4533,11 +4606,15 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +-    // already opened. ContinueWakeWordInvoke() rejects any other state, so
 +-    // skipping this transition would silently drop the wake word invocation.
 +-    if (!SetDeviceState(kDeviceStateConnecting)) {
++-        // Wake word detection was stopped by the detection itself; restore it
++-        // so the device does not become unresponsive to wake words.
++-        audio_service_.EnableWakeWordDetection(true);
 ++    // Use the same state transition for an existing channel and a fresh connection.
 ++    if (!protocol_ || !SetDeviceState(kDeviceStateConnecting)) {
-+         // Wake word detection was stopped by the detection itself; restore it
-+         // so the device does not become unresponsive to wake words.
-+         audio_service_.EnableWakeWordDetection(true);
+++        // The detector stops itself on a match.
+++        if (GetDeviceState() == kDeviceStateIdle) {
+++            audio_service_.EnableWakeWordDetection(true);
+++        }
 +         return;
 +     }
 + 
@@ -4552,7 +4629,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +         return;
 +     }
 +     // Channel already opened, continue directly
-+@@ -956,44 +1064,20 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
++@@ -956,44 +1035,20 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
 + }
 + 
 + void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
@@ -4600,7 +4677,21 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +     clock_ticks_ = 0;
 +     // Any state change invalidates a pending deferred listening start;
 +     // the Listening case below re-arms it when needed.
-+@@ -1014,17 +1098,20 @@ void Application::HandleStateChangedEvent() {
++@@ -1004,8 +1059,12 @@ void Application::HandleStateChangedEvent() {
++     auto led = board.GetLed();
++     led->OnStateChanged();
++ 
+++    // Voice wakes stop the detector themselves. Touch and notification starts do not.
+++    if (new_state != kDeviceStateIdle && audio_service_.IsWakeWordRunning()) {
+++        audio_service_.EnableWakeWordDetection(false);
+++    }
+++
++     switch (new_state) {
++-        case kDeviceStateUnknown:
++         case kDeviceStateIdle:
++             // Keep a just-raised network error visible. SetDeviceState(idle)
++             // queues STATE_CHANGED after Alert(), and the idle handler would
++@@ -1014,33 +1073,25 @@ void Application::HandleStateChangedEvent() {
 +                 display->SetStatus(Lang::Strings::STANDBY);
 +                 display->ClearChatMessages();  // Clear messages first
 +                 display->SetEmotion(
@@ -4618,22 +4709,69 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 ++#endif
 +             break;
 +         case kDeviceStateListening:
-++            last_voice_us_ = esp_timer_get_time();
-+             display->SetStatus(Lang::Strings::LISTENING);
-+             display->SetEmotion("neutral");
++-            display->SetStatus(Lang::Strings::LISTENING);
++-            display->SetEmotion("neutral");
++-
++-            // Make sure the audio processor is running
++-            if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
++-                // For auto mode, wait for the playback queue to drain before enabling
++-                // voice processing. This prevents audio truncation when STOP arrives
++-                // late due to network jitter. Instead of blocking the main loop here,
++-                // defer the start until MAIN_EVENT_PLAYBACK_DRAINED arrives.
++-                if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
++-                    pending_listening_start_ = true;
++-                } else {
++-                    StartListeningAudio();
++-                }
+++            // STOP arrives before the last queued frames play. Keep the speaking UI
+++            // and drawing budget until the speaker drains, without blocking the main loop.
+++            if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
+++                pending_listening_start_ = true;
++             } else {
++-                ConfigureWakeWordForListening();
+++                StartListeningAudio();
++             }
++             break;
++         case kDeviceStateSpeaking:
++@@ -1048,19 +1099,16 @@ void Application::HandleStateChangedEvent() {
 + 
-+@@ -1055,6 +1142,7 @@ void Application::HandleStateChangedEvent() {
++             if (listening_mode_ != kListeningModeRealtime) {
++                 audio_service_.EnableVoiceProcessing(false);
++-                // Only AFE wake word can be detected in speaking mode
++-                audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
++             }
++             audio_service_.ResetDecoder();
 +             break;
 +         case kDeviceStateNotifying:
 +             display->SetStatus(Lang::Strings::SPEAKING);
 ++            if (battery_request_id_) display->SetEmotion("sad");
 +             audio_service_.EnableVoiceProcessing(false);
-+             audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
++-            audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
 +             break;
-+@@ -1098,6 +1186,101 @@ void Application::ConfigureWakeWordForListening() {
-+ #endif
-+ }
++         case kDeviceStateWifiConfiguring:
++             audio_service_.EnableVoiceProcessing(false);
++-            audio_service_.EnableWakeWordDetection(false);
++             break;
++         default:
++             // Do nothing
++@@ -1075,27 +1123,109 @@ void Application::StartListeningAudio() {
++         return;
++     }
 + 
++-    // Send the start listening command
++-    protocol_->SendStartListening(listening_mode_);
++-    audio_service_.EnableVoiceProcessing(true);
+++    last_voice_us_ = esp_timer_get_time();
+++    auto display = Board::GetInstance().GetDisplay();
+++    display->SetStatus(Lang::Strings::LISTENING);
+++    display->SetEmotion("neutral");
+++    if (!audio_service_.IsAudioProcessorRunning()) {
+++        protocol_->SendStartListening(listening_mode_);
+++        audio_service_.EnableVoiceProcessing(true);
+++    }
+++}
++ 
++-    ConfigureWakeWordForListening();
 ++bool Application::BatteryGap() {
 ++    const auto state = GetDeviceState();
 ++    if (!audio_service_.IsPlaybackIdle()) return false;
@@ -4641,7 +4779,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 ++        (state == kDeviceStateListening && listening_mode_ != kListeningModeManualStop &&
 ++         !IsVoiceDetected() && esp_timer_get_time() - last_voice_us_ >= 3000000);
 ++}
-++
++ 
++-    // Play popup sound after ResetDecoder (in EnableVoiceProcessing) has been called
++-    if (play_popup_on_listening_) {
++-        play_popup_on_listening_ = false;
++-        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
 ++void Application::CheckBatteryReminder() {
 ++    const auto now = esp_timer_get_time();
 ++    const auto power = hal_bridge::board_get_reminder_power();
@@ -4651,7 +4793,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 ++    if (battery_face_until_us_ && (now >= battery_face_until_us_ || !stage)) {
 ++        if (!power.sleeping) display->SetEmotion("neutral");
 ++        battery_face_until_us_ = 0;
-++    }
++     }
 ++    if (power.external_power) battery_warnings_ = {};
 ++    if (battery_request_id_ && (power.external_power || power.sleeping)) {
 ++        EndBatteryReminder(true);
@@ -4698,8 +4840,16 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 ++            return result.get();
 ++        }, std::move(token));
 ++    if (!started) battery_request_id_ = 0;
-++}
-++
++ }
++ 
++-void Application::ConfigureWakeWordForListening() {
++-#ifdef CONFIG_WAKE_WORD_DETECTION_IN_LISTENING
++-    // Enable wake word detection in listening mode (configured via Kconfig)
++-    audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
++-#else
++-    // Disable wake word detection in listening mode
++-    audio_service_.EnableWakeWordDetection(false);
++-#endif
 ++bool Application::BeginBatteryPlayback(uint32_t id, int status) {
 ++    if (id != battery_request_id_) return false;
 ++    if (hal_bridge::board_get_reminder_power().WarningStage() != battery_warnings_.stage) return false;
@@ -4727,12 +4877,28 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 ++    }
 ++    battery_playing_from_idle_.store(false);
 ++    battery_resume_listening_ = false;
-++}
-++
++ }
++ 
 + void Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles) {
-+     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy()) {
-+         ESP_LOGW(TAG, "Ignoring notify message while device is busy");
-+@@ -1145,6 +1328,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
++@@ -1107,8 +1237,6 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
++     auto& board = Board::GetInstance();
++     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
++     audio_service_.EnableVoiceProcessing(false);
++-    audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
++-    audio_service_.ReleaseWakeWordResources();
++     while (audio_service_.PopPacketFromSendQueue()) {
++         // Discard microphone audio left over from a previous conversation.
++     }
++@@ -1118,6 +1246,8 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
++         return;
++     }
++ 
+++    audio_service_.EnableWakeWordDetection(false);
+++    audio_service_.ReleaseWakeWordResources();
++     audio_service_.ResetDecoder();
++     uint32_t playback_id = ++notification_playback_id_;
++     if (playback_id == 0) {
++@@ -1145,6 +1275,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
 + }
 + 
 + void Application::StopNotification() {
@@ -4743,7 +4909,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +     notify_player_.Stop();
 +     audio_service_.ResetDecoder();
 +     auto& board = Board::GetInstance();
-+@@ -1370,5 +1557,10 @@ void Application::ResetProtocol() {
++@@ -1370,5 +1504,10 @@ void Application::ResetProtocol() {
 +         }
 +         // Reset protocol
 +         protocol_.reset();
@@ -4756,7 +4922,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 + }
  diff --git a/main/application.h b/main/application.h
 -index f2b9a00..68f01d1 100644
-+index f2b9a00296fb49a588cfc2eaa5b75b80233f740e..ca7fb8e97a0b87a5bbbac701bf9a3db755681b6b 100644
++index f2b9a00296fb49a588cfc2eaa5b75b80233f740e..668c9676ce9d24051356790ef339cacd8ffe4c37 100644
  --- a/main/application.h
  +++ b/main/application.h
 -@@ -180,7 +180,6 @@ private:
@@ -4824,7 +4990,15 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +     std::unique_ptr<Ota> ota_;
 + 
 +     std::function<void(const std::string&)> mcp_broadcast_callback_;
-+@@ -164,13 +181,19 @@ private:
++@@ -149,7 +166,6 @@ private:
++     bool has_server_time_ = false;
++     bool aborted_ = false;
++     bool assets_version_checked_ = false;
++-    bool play_popup_on_listening_ = false;  // Flag to play popup sound after state changes to listening
++     bool pending_listening_start_ = false;  // Waiting for playback to drain before starting listening (auto mode)
++     int clock_ticks_ = 0;
++     TaskHandle_t activation_task_handle_ = nullptr;
++@@ -164,13 +180,18 @@ private:
 +     void HandleNetworkDisconnectedEvent();
 +     void HandleActivationDoneEvent();
 +     void HandleWakeWordDetectedEvent();
@@ -4835,7 +5009,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +     void BeginWakeWordInvoke(const std::string& wake_word);
 +     void ContinueWakeWordInvoke(const std::string& wake_word);
 +     void StartListeningAudio();
-+     void ConfigureWakeWordForListening();
++-    void ConfigureWakeWordForListening();
 +     void StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles);
 +     void StopNotification();
 ++    bool BatteryGap();
@@ -4845,11 +5019,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +     void HandleNotificationFinished(uint32_t playback_id, bool success);
 + 
 +     // Activation task (runs in background)
-+@@ -180,7 +203,6 @@ private:
++@@ -180,7 +201,6 @@ private:
       void CheckAssetsVersion();
       void CheckNewVersion();
       void InitializeProtocol();
-@@ -98,8 +736,462 @@ index f2b9a00..68f01d1 100644
+@@ -98,8 +877,519 @@ index f2b9a00..68f01d1 100644
       void SetListeningMode(ListeningMode mode);
       ListeningMode GetDefaultListeningMode() const;
       
@@ -4866,7 +5040,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +         "SERVER_ERROR": "Sending failed, please check the network",
 +         "CONNECT_TO_HOTSPOT": "Hotspot: ",
 +diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
-+index 7f7582b5e0c75590fb324b87c72f6ce75395d8de..65d7aaf5eaeed9e0befad4211bbb2c287ef3c016 100644
++index 7f7582b5e0c75590fb324b87c72f6ce75395d8de..cab2e0bd6ef45ed6bdb7a95eda6585f3bfc35f8f 100644
 +--- a/main/audio/audio_service.cc
 ++++ b/main/audio/audio_service.cc
 +@@ -1,6 +1,7 @@
@@ -4877,13 +5051,42 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 + 
 + #define RATE_CVT_CFG(_src_rate, _dest_rate, _channel)                                        \
 +     (esp_ae_rate_cvt_cfg_t) {                                                                \
-+@@ -160,14 +161,15 @@ void AudioService::Start() {
-+         "audio_output", 2048, this, 4, &audio_output_task_handle_);
-+ #endif
++@@ -132,14 +133,7 @@ void AudioService::Start() {
++         },
++         "audio_input", 2048 * 3, this, 8, &audio_input_task_handle_, 0);
++ 
++-    /* Start the audio output task */
++-    xTaskCreate(
++-        [](void* arg) {
++-            AudioService* audio_service = (AudioService*)arg;
++-            audio_service->AudioOutputTask();
++-            vTaskDelete(NULL);
++-        },
++-        "audio_output", 2048 * 2, this, 4, &audio_output_task_handle_);
+++    constexpr int kOutputStackSize = 2048 * 2;
++ #else
++     /* Start the audio input task */
++     xTaskCreate(
++@@ -150,24 +144,25 @@ void AudioService::Start() {
++         },
++         "audio_input", 2048 * 2, this, 8, &audio_input_task_handle_);
++ 
++-    /* Start the audio output task */
+++    constexpr int kOutputStackSize = 2048;
+++#endif
+++
+++    // Keep both playback tasks above display and motion (priority 3).
++     xTaskCreate(
++         [](void* arg) {
++             AudioService* audio_service = (AudioService*)arg;
++             audio_service->AudioOutputTask();
++             vTaskDelete(NULL);
++         },
++-        "audio_output", 2048, this, 4, &audio_output_task_handle_);
++-#endif
+++        "audio_output", kOutputStackSize, this, 5, &audio_output_task_handle_);
 + 
 +-    /* Start the opus codec task */
-++    /* Start the opus codec task. It runs above StackChan's display and motion tasks (priority 3)
-++       so that face redraws cannot starve playback; it needs only a few ms per frame. */
 +     xTaskCreate(
 +         [](void* arg) {
 +             AudioService* audio_service = (AudioService*)arg;
@@ -4891,11 +5094,11 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +             vTaskDelete(NULL);
 +         },
 +-        "opus_codec", 2048 * 12, this, 2, &opus_codec_task_handle_);
-++        "opus_codec", 2048 * 12, this, 4, &opus_codec_task_handle_);
+++        "opus_codec", 2048 * 12, this, 5, &opus_codec_task_handle_);
 + }
 + 
 + void AudioService::Stop() {
-+@@ -348,6 +350,9 @@ void AudioService::AudioOutputTask() {
++@@ -348,6 +343,9 @@ void AudioService::AudioOutputTask() {
 +             callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
 +         }
 + 
@@ -4905,7 +5108,26 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +         codec_->OutputData(task.pcm);
 + 
 +         /* Update the last output time */
-+@@ -405,6 +410,7 @@ void AudioService::OpusCodecTask() {
++@@ -383,16 +381,14 @@ void AudioService::OpusCodecTask() {
++         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
++         audio_queue_cv_.wait(lock, [this]() {
++             return service_stopped_.load() || !audio_encode_queue_.empty() ||
++-                   (!audio_decode_queue_.empty() &&
++-                    audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE);
+++                   (!audio_decode_queue_.empty() && !audio_playback_queue_.full());
++         });
++         if (service_stopped_.load()) {
++             break;
++         }
++ 
++         /* Decode the audio from decode queue */
++-        if (!audio_decode_queue_.empty() &&
++-            audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE) {
+++        if (!audio_decode_queue_.empty() && !audio_playback_queue_.full()) {
++             auto packet = std::move(audio_decode_queue_.front());
++             audio_decode_queue_.pop_front();
++             decode_in_flight_ = true;
++@@ -405,6 +401,7 @@ void AudioService::OpusCodecTask() {
 +             task.timestamp = packet->timestamp;
 +             task.playback_id = packet->playback_id;
 +             task.media_position_ms = packet->media_position_ms;
@@ -4914,9 +5136,18 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
 +             SetDecodeSampleRate(packet->sample_rate, packet->frame_duration);
 +             bool decoded = false;
 +diff --git a/main/audio/audio_service.h b/main/audio/audio_service.h
-+index f8b510f62597a92933d8debf37d2c83f5f8157bc..aedf3dfdca21faefb353b09fc726be9a19ae6af0 100644
++index f8b510f62597a92933d8debf37d2c83f5f8157bc..dec7a635838695e02336621321820d5654d56f3e 100644
 +--- a/main/audio/audio_service.h
 ++++ b/main/audio/audio_service.h
++@@ -39,7 +39,7 @@
++ 
++ #define OPUS_FRAME_DURATION_MS 60
++ #define MAX_ENCODE_TASKS_IN_QUEUE 2
++-#define MAX_PLAYBACK_TASKS_IN_QUEUE 2
+++#define MAX_PLAYBACK_TASKS_IN_QUEUE 4  // Up to 480 ms of decoded bridge audio
++ #define MAX_DECODE_PACKETS_IN_QUEUE (1200 / OPUS_FRAME_DURATION_MS)
++ #define MAX_SEND_PACKETS_IN_QUEUE (2400 / OPUS_FRAME_DURATION_MS)
++ #define AUDIO_TESTING_MAX_DURATION_MS 10000
 +@@ -101,6 +101,7 @@ struct AudioTask {
 +     uint32_t timestamp = 0;
 +     uint32_t playback_id = 0;
@@ -5313,7 +5544,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  --- a/main/boards/common/esp_video.cc
  +++ b/main/boards/common/esp_video.cc
  @@ -1,6 +1,7 @@
-@@ -110,39 +1202,41 @@ index 2f31a49..4cf6f63 100644
+@@ -110,39 +1400,41 @@ index 2f31a49..4cf6f63 100644
   #include <errno.h>
   #include <fcntl.h>
   #include <sys/ioctl.h>
@@ -5365,7 +5596,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
           return false;
       }
   
-@@ -151,7 +1245,7 @@ index 2f31a49..4cf6f63 100644
+@@ -151,7 +1443,7 @@ index 2f31a49..4cf6f63 100644
           struct v4l2_buffer buf = {};
           buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
           buf.memory = V4L2_MEMORY_MMAP;
@@ -5374,7 +5605,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
               ESP_LOGE(TAG, "VIDIOC_DQBUF failed");
               return false;
           }
-@@ -160,7 +1254,7 @@ index 2f31a49..4cf6f63 100644
+@@ -160,7 +1452,7 @@ index 2f31a49..4cf6f63 100644
               // 保存帧副本到PSRAM
               if (frame_.data) {
                   heap_caps_free(frame_.data);
@@ -5383,7 +5614,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
           }
       }
   
-@@ -170,9 +1264,31 @@ index 2f31a49..4cf6f63 100644
+@@ -170,9 +1462,31 @@ index 2f31a49..4cf6f63 100644
       // 显示预览图片
       auto display = Board::GetInstance().GetDisplay();
       if (display != nullptr) {
@@ -5418,7 +5649,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
   std::expected<std::string, std::string> EspVideo::Explain(const std::string& question) {
  +    std::lock_guard<std::recursive_mutex> lock(capture_mutex_);
  +    if (!frame_.data || frame_.len == 0)
-@@ -180,10 +1296,14 @@ index 2f31a49..4cf6f63 100644
+@@ -180,10 +1494,14 @@ index 2f31a49..4cf6f63 100644
       if (explain_url_.empty()) {
           return std::unexpected("Image explain URL or token is not set");
       }
@@ -5436,7 +5667,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  -    // We spawn a thread to encode the image to JPEG using optimized encoder (cost about 500ms and
  -    // 8KB SRAM)
  -    encoder_thread_ = std::thread([this, jpeg_queue]() {
-@@ -201,6 +1321,34 @@ index 2f31a49..4cf6f63 100644
+@@ -201,6 +1519,34 @@ index 2f31a49..4cf6f63 100644
  -                    if (chunk.data == nullptr) {
  -                        ESP_LOGE(TAG, "Failed to allocate %zu bytes for JPEG chunk", len);
  -                        chunk.len = 0;
@@ -5471,7 +5702,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  +    auto log_memory = [](const char* stage) {
  +        constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
  +        ESP_LOGI(
-@@ -211,108 +1359,47 @@ index 2f31a49..4cf6f63 100644
+@@ -211,108 +1557,47 @@ index 2f31a49..4cf6f63 100644
  +            static_cast<unsigned>(heap_caps_get_minimum_free_size(internal)),
  +            static_cast<unsigned>(heap_caps_get_largest_free_block(internal)),
  +            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
@@ -5600,7 +5831,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
           return std::unexpected("Failed to connect to explain URL");
       }
  +    log_memory("http_connected");
-@@ -325,16 +1412,66 @@ index 2f31a49..4cf6f63 100644
+@@ -325,16 +1610,66 @@ index 2f31a49..4cf6f63 100644
               return true;
           }
           return false;
@@ -5672,7 +5903,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
           return std::unexpected("Failed to upload photo");
       }
   
-@@ -354,7 +1491,7 @@ index 2f31a49..4cf6f63 100644
+@@ -354,7 +1689,7 @@ index 2f31a49..4cf6f63 100644
  +            if (result.empty())
  +                return std::unexpected("Empty image service response");
  +            ESP_LOGI(TAG, "Image explanation complete: jpeg_bytes=%u, response_bytes=%u",
@@ -5681,7 +5912,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  +            return result;
  +        }
  +        result.append(buffer, *count);
-@@ -371,27 +1508,37 @@ index 2f31a49..4cf6f63 100644
+@@ -371,27 +1706,37 @@ index 2f31a49..4cf6f63 100644
  +    return std::unexpected("Image service response timed out");
   }
  diff --git a/main/boards/common/esp_video.h b/main/boards/common/esp_video.h
@@ -5725,7 +5956,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
           uint16_t height = 0;
           v4l2_pix_fmt_t format = 0;
       } frame_;
-@@ -402,8 +1549,16 @@ index f36d26a..0f3f383 100644
+@@ -402,8 +1747,16 @@ index f36d26a..0f3f383 100644
       v4l2_pix_fmt_t sensor_format_ = 0;
   #ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
       uint16_t sensor_width_ = 0;
@@ -5743,7 +5974,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  --- a/main/boards/common/i2c_device.cc
  +++ b/main/boards/common/i2c_device.cc
  @@ -52,3 +52,7 @@ esp_err_t I2cDevice::ResetBus(const char* reason) {
-@@ -415,7 +1570,7 @@ index 9d1ff25..a94807f 100644
+@@ -415,7 +1768,7 @@ index 9d1ff25..a94807f 100644
  +    return i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, length, 100);
  +}
  diff --git a/main/boards/common/i2c_device.h b/main/boards/common/i2c_device.h
@@ -5752,7 +5983,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  --- a/main/boards/common/i2c_device.h
  +++ b/main/boards/common/i2c_device.h
  @@ -15,6 +15,7 @@ protected:
-@@ -426,8 +1581,23 @@ index f20185a..2c339f8 100644
+@@ -426,8 +1779,23 @@ index f20185a..2c339f8 100644
       void ReadRegs(uint8_t reg, uint8_t* buffer, size_t length);
       esp_err_t ResetBus(const char* reason);
   };
@@ -5777,7 +6008,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  --- a/main/boards/common/wifi_board.h
  +++ b/main/boards/common/wifi_board.h
  @@ -29,7 +29,7 @@ protected:
-@@ -440,7 +1610,7 @@ index 7ee973c..8de99db 100644
+@@ -440,7 +1808,7 @@ index 7ee973c..8de99db 100644
       /**
        * WiFi connection timeout callback
  diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.cc b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
@@ -5786,7 +6017,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  --- a/main/boards/m5stack/core-s3/cores3_audio_codec.cc
  +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
  @@ -1,20 +1,24 @@
-@@ -523,7 +1693,7 @@ index 84c4af6..97339c3 100644
+@@ -523,7 +1891,7 @@ index 84c4af6..97339c3 100644
  +    return written;
   }
  diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.h b/main/boards/m5stack/core-s3/cores3_audio_codec.h
@@ -5795,7 +6026,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  --- a/main/boards/m5stack/core-s3/cores3_audio_codec.h
  +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.h
  @@ -25,8 +25,9 @@ private:
-@@ -538,11 +1708,150 @@ index 4b034b4..1028e73 100644
+@@ -538,11 +1906,150 @@ index 4b034b4..1028e73 100644
       virtual ~CoreS3AudioCodec();
   
       virtual void SetOutputVolume(int volume) override;
@@ -5948,7 +6179,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
           return std::unexpected(NetworkError::ProtocolError());
       }
   
-@@ -566,7 +1875,7 @@ index 124d333..5d0c002 100644
+@@ -566,7 +2073,7 @@ index 124d333..5d0c002 100644
           if (cJSON_IsString(challenge)) {
               activation_challenge_ = challenge->valuestring;
  diff --git a/main/ota.h b/main/ota.h
@@ -5957,7 +6188,7 @@ index 1bad4f51c78e28af194daae348cb669d75b6fc30..1ea851f64c173067c9657b0b45bfd3d7
  --- a/main/ota.h
  +++ b/main/ota.h
  @@ -21,7 +21,7 @@ public:
-@@ -598,3 +1907,340 @@ index eda3fd7..ce17ee5 100644
+@@ -598,3 +2105,340 @@ index eda3fd7..ce17ee5 100644
       bool has_serial_number_ = false;
       bool has_activation_challenge_ = false;
       std::string current_version_;
@@ -7395,10 +7626,10 @@ index 0000000000000000000000000000000000000000..bac07d693a53b1bd37f3a47b594efea6
 +#endif
 diff --git a/firmware/tests/show_overlay_test.cpp b/firmware/tests/show_overlay_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e9f6483a5bf14a26b747268235e74fa9c884fdd
+index 0000000000000000000000000000000000000000..e22772e767da8ccefd4a97f551b572caa267b3e9
 --- /dev/null
 +++ b/firmware/tests/show_overlay_test.cpp
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,213 @@
 +// SPDX-License-Identifier: MIT
 +#include <hal/board/show_overlay.h>
 +#include <algorithm>
@@ -7489,6 +7720,32 @@ index 0000000000000000000000000000000000000000..8e9f6483a5bf14a26b747268235e74fa
 +        assert(pixels[120][20] == 0 && pixels[120][110] == 0x07e0);
 +        advance(250);
 +        assert(pixels[120][110] == 0 && pixels[120][200] == 0x07e0);
++
++        // Speech limits redraws, while the animation clock keeps running.
++        overlay.SetSpeaking(true);
++        overlay.Show(*Parse("circle 00FF00 20 120 5\nanim 0 x 20 120 100 linear once 0"), 5);
++        lv_refr_now(display);
++        transferred = 0;
++        advance(66);
++        assert(transferred == 0 && pixels[120][20] == 0x07e0);
++        advance(1);
++        assert(transferred > 0 && pixels[120][20] == 0);
++        transferred = 0;
++        advance(50);
++        assert(transferred == 0 && lv_anim_count_running() == 0);
++        lv_tick_inc(40);
++        lv_timer_handler();  // The last frame must arrive without a forced refresh.
++        assert(pixels[120][120] == 0x07e0 && pixels[120][70] == 0);
++
++        // Returning to listening restores normal cadence on the same drawing.
++        overlay.Show(*Parse("circle 00FF00 20 120 5\nanim 0 x 20 120 100 linear once 0"), 5);
++        lv_refr_now(display);
++        transferred = 0;
++        advance(40);
++        assert(transferred == 0);
++        overlay.SetSpeaking(false);
++        lv_refr_now(display);
++        assert(transferred > 0 && pixels[120][20] == 0);
 +
 +        // A moving label must erase overhanging glyphs and redraw only its own span.
 +        overlay.Show(*Parse("label FFFFFF 10 40 24 j°f\nanim 0 x 10 90 100 linear once 0"), 5);

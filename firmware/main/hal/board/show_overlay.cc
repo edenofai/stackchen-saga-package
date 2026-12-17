@@ -220,6 +220,16 @@ void Overlay::Invalidate(lv_area_t area)
 void Overlay::OnRefresh(lv_event_t* event)
 {
     auto& self = *static_cast<Overlay*>(lv_event_get_user_data(event));
+    if (!self.dirty_count_) return;
+
+    // LVGL keeps advancing the animations. Batch their damage until the next
+    // speech frame, including a final value with no more animation callbacks.
+    constexpr uint32_t kSpeechFrameMs = (1000 + 14) / 15;
+    if (self.speaking_ && lv_tick_elaps(self.last_frame_ms_) < kSpeechFrameMs) {
+        lv_display_send_event(lv_obj_get_display(self.panel_), LV_EVENT_REFR_REQUEST, nullptr);
+        return;
+    }
+    self.last_frame_ms_ = lv_tick_get();
     for (size_t i = 0; i < self.dirty_count_; ++i) {
         lv_obj_invalidate_area(self.panel_, &self.dirty_[i]);
     }
@@ -315,6 +325,7 @@ void Overlay::Show(Scene scene, int seconds)
     }
     lv_obj_move_foreground(panel_);
     lv_obj_remove_flag(panel_, LV_OBJ_FLAG_HIDDEN);
+    last_frame_ms_ = lv_tick_get();
     StartAnimations();
     lv_obj_invalidate(panel_);
     lv_timer_set_period(timer_, seconds * 1000);

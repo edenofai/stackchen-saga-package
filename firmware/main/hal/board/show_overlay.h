@@ -16,6 +16,7 @@ public:
     Overlay(const Overlay&) = delete;
     Overlay& operator=(const Overlay&) = delete;
     void Show(Scene scene, int seconds);
+    void SetSpeaking(bool speaking) { speaking_ = speaking; }
     void Dismiss();
     ~Overlay();
 
@@ -41,6 +42,8 @@ private:
     // Exceeding LVGL's own 32-area queue forces a full refresh.
     std::array<lv_area_t, kScreenHeight / 20> dirty_;
     size_t dirty_count_ = 0;
+    bool speaking_ = false;
+    uint32_t last_frame_ms_ = 0;
 };
 
 }  // namespace stackchan::show
