@@ -150,18 +150,24 @@ bool ParseAnimation(std::string_view kind, std::string_view line, const std::vec
            ParseTiming(line, anim);
 }
 
+// Both passes in Parse classify lines here, so the counted limits match what is parsed.
+bool IsAnimation(std::string_view kind)
+{
+    return kind == "anim" || kind == "orbit";
+}
+
 }  // namespace
 
 std::optional<Scene> Parse(std::string_view source)
 {
     if (source.empty() || source.size() > kMaxBytes) return std::nullopt;
-    // Size both buffers once. Only anim and orbit start with 'a' or 'o'.
+    // Size both buffers once.
     size_t commands = 0, animations = 0;
     auto lines = source;
     while (!lines.empty()) {
-        const auto line = Take(lines, '\n');
+        auto line = Take(lines, '\n');
         if (line.empty()) return std::nullopt;
-        if (line.front() == 'a' || line.front() == 'o') {
+        if (IsAnimation(Take(line, ' '))) {
             if (++animations > kMaxAnimations) return std::nullopt;
         } else if (++commands > kMaxCommands) {
             return std::nullopt;
@@ -173,7 +179,7 @@ std::optional<Scene> Parse(std::string_view source)
     while (!source.empty()) {
         std::string_view line = Take(source, '\n');
         const auto kind = Take(line, ' ');
-        if (kind == "anim" || kind == "orbit") {
+        if (IsAnimation(kind)) {
             if (!ParseAnimation(kind, line, scene.commands, scene.animations.emplace_back())) return std::nullopt;
         } else {
             if (!ParseCommand(kind, line, scene.commands.emplace_back())) return std::nullopt;

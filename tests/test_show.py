@@ -62,6 +62,17 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
             "orbit 2 160 120 50 -90 270 4000 linear pingpong 50",
         )
 
+    async def test_gateway_log_notes_each_drawing(self):
+        code = "local dot = lv.circle(160,120,8)\nlv.rect(0,0,10,10)\nlv.anim(dot,'radius',6,14,600)"
+        with self.assertLogs(level="INFO") as logs:
+            await self.tools["show"].ainvoke({"code": code, "duration": 5})
+            await self.tools["show"].ainvoke({"code": "lv.rect(0,0,321,10)"})
+        # The test loop's asyncio debug mode also logs the compiler subprocess.
+        self.assertEqual([(r.levelname, r.getMessage()) for r in logs.records if r.name == "root"], [
+            ("INFO", "Showing a drawing for 5 s: 2 shape(s), 1 animation(s)"),
+            ("WARNING", "show failed: drawing:1: lv.rect w: expected 1..320, got 321"),
+        ])
+
     async def test_bad_script_cannot_send_partial_instructions(self):
         for code in [
             "while true do end", "local a='x' for i=1,25 do a=a..a end",
