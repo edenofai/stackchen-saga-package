@@ -18,7 +18,9 @@ SHOW = "self.screen.show"
 class ShowArgs(ToolArgs):
     code: str = Field(
         min_length=1, max_length=8192,
-        description="Lua for a black 320×240 screen (0,0 at top left). Up to 64 shapes: "
+        description="Lua for a black 320×240 screen (0,0 at top left). "
+                    "Coordinates, including line endpoints, can extend off screen (x -320..639, y -240..479). "
+                    "Off-screen portions are clipped. Up to 64 shapes: "
                     "lv.rect(x,y,w,h,color), lv.circle(x,y,radius,color), lv.ring(x,y,radius,color,width), "
                     "lv.line(x,y,x2,y2,color,width), lv.label(text,x,y,size,color). "
                     "Optional: color '#RRGGBB' (default '#FFC24A'), width 1–16 (2), label size 16, 20 or 24 (20). "

@@ -62,15 +62,22 @@ class ShowProtocolTest(unittest.IsolatedAsyncioTestCase):
                 accepted=size == 4096,
             )
 
-    async def test_coordinates_and_stroke_width(self):
-        for x, y, width, accepted in [
-            (319, 239, 16, True),
-            (320, 239, 16, False),
-            (319, 240, 16, False),
-            (319, 239, 17, False),
+    async def test_coordinates(self):
+        for x, y, accepted in [
+            (-320, -240, True),
+            (639, 479, True),
+            (-321, 0, False),
+            (640, 0, False),
+            (0, -241, False),
+            (0, 480, False),
         ]:
-            await self.check_scene(f"lv.line(0,0,{x},{y},nil,{width})",
-                                   f"line FFC24A 0 0 {x} {y} {width}", accepted=accepted)
+            await self.check_scene(f"lv.rect({x},{y},1,1)", f"rect FFC24A {x} {y} 1 1", accepted=accepted)
+            await self.check_scene(f"lv.line(0,0,{x},{y})", f"line FFC24A 0 0 {x} {y} 2", accepted=accepted)
+
+    async def test_stroke_width(self):
+        for width in (16, 17):
+            await self.check_scene(f"lv.line(0,0,319,239,nil,{width})",
+                                   f"line FFC24A 0 0 319 239 {width}", accepted=width == 16)
 
     async def test_label_bytes_and_font_size(self):
         for text, size, accepted in [

@@ -3629,10 +3629,10 @@ index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47
  }  // namespace stackchan::motion
 diff --git a/firmware/main/stackchan/show/scene.cpp b/firmware/main/stackchan/show/scene.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4908dd51ec90f4feab600d2a28588b13b0e46faf
+index 0000000000000000000000000000000000000000..9365a33469e824dd6ce03179af52fbc680ddf65c
 --- /dev/null
 +++ b/firmware/main/stackchan/show/scene.cpp
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,95 @@
 +// SPDX-License-Identifier: MIT
 +#include "scene.h"
 +#include <algorithm>
@@ -3640,6 +3640,9 @@ index 0000000000000000000000000000000000000000..4908dd51ec90f4feab600d2a28588b13
 +
 +namespace stackchan::show {
 +namespace {
++
++constexpr int kScreenWidth = 320;
++constexpr int kScreenHeight = 240;
 +
 +std::string_view Take(std::string_view& input, char separator)
 +{
@@ -3655,6 +3658,13 @@ index 0000000000000000000000000000000000000000..4908dd51ec90f4feab600d2a28588b13
 +    const auto end = token.data() + token.size();
 +    const auto result = std::from_chars(token.data(), end, out);
 +    return result.ec == std::errc{} && result.ptr == end && out >= low && out <= high;
++}
++
++bool Point(std::string_view& line, int& x, int& y)
++{
++    // Allow coordinates one screen beyond each edge. LVGL clips the drawing.
++    return Number(line, x, -kScreenWidth, 2 * kScreenWidth - 1) &&
++           Number(line, y, -kScreenHeight, 2 * kScreenHeight - 1);
 +}
 +
 +bool ValidLabel(std::string_view text)
@@ -3678,19 +3688,18 @@ index 0000000000000000000000000000000000000000..4908dd51ec90f4feab600d2a28588b13
 +    if (rgb.size() != 6) return false;
 +    const auto color = std::from_chars(rgb.data(), rgb.data() + 6, cmd.color, 16);
 +    if (color.ec != std::errc{} || color.ptr != rgb.data() + 6) return false;
-+    if (!Number(line, cmd.x, 0, 319) || !Number(line, cmd.y, 0, 239)) return false;
++    if (!Point(line, cmd.x, cmd.y)) return false;
 +
 +    if (kind == "rect") {
 +        cmd.kind = Kind::Rect;
-+        if (!Number(line, cmd.width, 1, 320) || !Number(line, cmd.height, 1, 240)) return false;
++        if (!Number(line, cmd.width, 1, kScreenWidth) || !Number(line, cmd.height, 1, kScreenHeight)) return false;
 +    } else if (kind == "circle" || kind == "ring") {
 +        cmd.kind = kind == "circle" ? Kind::Circle : Kind::Ring;
 +        if (!Number(line, cmd.radius, 1, 160)) return false;
 +        if (cmd.kind == Kind::Ring && !Number(line, cmd.stroke, 1, 16)) return false;
 +    } else if (kind == "line") {
 +        cmd.kind = Kind::Line;
-+        if (!Number(line, cmd.x2, 0, 319) || !Number(line, cmd.y2, 0, 239) ||
-+            !Number(line, cmd.stroke, 1, 16)) return false;
++        if (!Point(line, cmd.x2, cmd.y2) || !Number(line, cmd.stroke, 1, 16)) return false;
 +    } else if (kind == "label") {
 +        cmd.kind = Kind::Label;
 +        if (!Number(line, cmd.font_size, 16, 24) || cmd.font_size % 4 != 0) return false;
@@ -7028,10 +7037,10 @@ index 0000000000000000000000000000000000000000..bac07d693a53b1bd37f3a47b594efea6
 +#endif
 diff --git a/firmware/tests/show_overlay_test.cpp b/firmware/tests/show_overlay_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..627709f93627cd5f83e967596e9608b0d28dbb78
+index 0000000000000000000000000000000000000000..58286ee75a160f48bed1798de17ec6d9522e58de
 --- /dev/null
 +++ b/firmware/tests/show_overlay_test.cpp
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,80 @@
 +// SPDX-License-Identifier: MIT
 +#include <hal/board/show_overlay.h>
 +#include <cassert>
@@ -7071,6 +7080,24 @@ index 0000000000000000000000000000000000000000..627709f93627cd5f83e967596e9608b0
 +        }
 +        assert(text_visible);
 +
++        overlay.Show(*Parse("rect FF0000 -20 -10 40 30\ncircle 00FF00 -10 70 20\nring 0000FF 330 70 25 4\n"
++                            "line FFFFFF -20 120 340 120 2\nline FFFFFF 160 -20 160 260 2\n"
++                            "rect FFFF00 300 220 40 40\nlabel FFFFFF -10 160 20 Hello\n"
++                            "label FFFFFF 320 160 20 Hidden"), 1);
++        lv_refr_now(display);
++        assert(pixels[0][0] == 0xf800 && pixels[19][19] == 0xf800);
++        assert(pixels[19][20] == 0 && pixels[20][19] == 0 && pixels[239][319] == 0xffe0);
++        assert(pixels[70][0] == 0x07e0 && pixels[70][307] == 0x001f);
++        assert(pixels[120][0] == 0xffff && pixels[120][319] == 0xffff);
++        assert(pixels[0][160] == 0xffff && pixels[239][160] == 0xffff);
++
++        text_visible = false;
++        for (int y = 160; y < 184; ++y) {
++            for (int x = 0; x < 40; ++x) text_visible |= pixels[y][x] != 0;
++            assert(pixels[y][319] == 0);
++        }
++        assert(text_visible);
++
 +        lv_tick_inc(800);
 +        overlay.Show(*Parse("rect 0000FF 0 0 320 240"), 2);
 +        lv_tick_inc(300);
@@ -7096,7 +7123,7 @@ index 0000000000000000000000000000000000000000..627709f93627cd5f83e967596e9608b0
 +}
 diff --git a/firmware/tests/show_scene_test.cpp b/firmware/tests/show_scene_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c337caf15e8e104809d7ce5314eb988f92711f73
+index 0000000000000000000000000000000000000000..557e76679ec7d73048544c1a87e9ab54eea9a17f
 --- /dev/null
 +++ b/firmware/tests/show_scene_test.cpp
 @@ -0,0 +1,35 @@
@@ -7108,20 +7135,20 @@ index 0000000000000000000000000000000000000000..c337caf15e8e104809d7ce5314eb988f
 +
 +int main()
 +{
-+    auto scene = Parse("rect 111122 0 0 320 240\ncircle FFC24A 10 10 4\nring 99bbff 160 120 90 3\n"
-+                       "line FFC24A 0 0 319 2 2\nlabel FFC24A 5 30 20 Hello world");
++    auto scene = Parse("rect 111122 0 0 320 240\ncircle FFC24A -1 10 4\nring 99bbff 160 120 90 3\n"
++                       "line FFC24A -320 -240 639 479 2\nlabel FFC24A 5 30 20 Hello world");
 +    assert(scene && scene->size() == 5);
 +    assert(scene->front().width == 320 && scene->front().height == 240);
-+    assert((*scene)[1].kind == Kind::Circle && (*scene)[1].radius == 4);
++    assert((*scene)[1].kind == Kind::Circle && (*scene)[1].x == -1 && (*scene)[1].radius == 4);
 +    assert((*scene)[2].color == 0x99bbff && (*scene)[2].stroke == 3);
-+    assert((*scene)[3].x2 == 319 && (*scene)[3].y2 == 2);
++    assert((*scene)[3].x == -320 && (*scene)[3].y == -240 && (*scene)[3].x2 == 639 && (*scene)[3].y2 == 479);
 +    assert(scene->back().text == "Hello world" && scene->back().font_size == 20);
 +
 +    const auto symbols = Parse("label FFC24A 0 0 24 20° • OK");
 +    assert(symbols && symbols->front().text == "20° • OK");
 +
-+    for (auto bad : {"", "unknown FFC24A 0 0", "circle 123 0 0 1", "circle FFC24A -1 3 4",
-+                     "circle 00GG00 0 0 1", "rect FFC24A 0 0 0 1", "line FFC24A 0 0 320 240 2",
++    for (auto bad : {"", "unknown FFC24A 0 0", "circle 123 0 0 1", "circle FFC24A -321 3 4",
++                     "circle 00GG00 0 0 1", "rect FFC24A 0 0 0 1", "line FFC24A 0 0 320 480 2",
 +                     "label FFC24A 0 0 18 Hello", "label FFC24A 0 0 16", "label FFC24A 0 0 16 Hi\r",
 +                     "label FFC24A 0 0 20 你好", "label FFC24A 0 0 20 \xE2\x80",
 +                     "circle FFC24A 1 2 3\ninvalid", "ring FFC24A 1 2 3 17", "rect FFC24A 1 2 3 4 extra"}) {

@@ -46,7 +46,7 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
             "while true do end", "local a='x' for i=1,25 do a=a..a end",
             "os.exit()", "io.open('file')", "python.eval('1')", "debug.sethook()", "require('io')",
             "load('return 1')()", "('a'):rep(100)", "lv.circle(0,0,0/0)", "lv.label('a\\nb',1,2)",
-            "lv.circle(10,10,1,'#fff')", "lv.rect(0,0,321,10)", "lv.line(0,0,320,240)",
+            "lv.circle(10,10,1,'#fff')", "lv.rect(0,0,321,10)", "lv.line(0,0,640,480)",
             "lv.label('text',1,1,42)", "for i=1,65 do lv.circle(i,10,3) end",
             "for i=1,64 do lv.label('" + "a"*80 + "',0,0) end",
         ]:
@@ -77,6 +77,7 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
         for code, detail in [
             ("lv.circle(0,0,200)", "lv.circle radius: expected 1..160, got 200"),
             ("lv.rect(0,'top',10,10)", "lv.rect y: expected a number, got string"),
+            ("lv.line(0,0,-321,20)", "lv.line x2: expected -320..639, got -321"),
             ("lv.ring(0,0,4,'red')", "lv.ring color: expected #RRGGBB"),
             ("lv.label('你好',0,0)",
              "lv.label text: unsupported character U+4F60 (use printable ASCII, degree sign or bullet)"),

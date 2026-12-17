@@ -6,6 +6,9 @@
 namespace stackchan::show {
 namespace {
 
+constexpr int kScreenWidth = 320;
+constexpr int kScreenHeight = 240;
+
 std::string_view Take(std::string_view& input, char separator)
 {
     const auto end = input.find(separator);
@@ -20,6 +23,13 @@ bool Number(std::string_view& line, int& out, int low, int high)
     const auto end = token.data() + token.size();
     const auto result = std::from_chars(token.data(), end, out);
     return result.ec == std::errc{} && result.ptr == end && out >= low && out <= high;
+}
+
+bool Point(std::string_view& line, int& x, int& y)
+{
+    // Allow coordinates one screen beyond each edge. LVGL clips the drawing.
+    return Number(line, x, -kScreenWidth, 2 * kScreenWidth - 1) &&
+           Number(line, y, -kScreenHeight, 2 * kScreenHeight - 1);
 }
 
 bool ValidLabel(std::string_view text)
@@ -43,19 +53,18 @@ bool ParseCommand(std::string_view line, Command& cmd)
     if (rgb.size() != 6) return false;
     const auto color = std::from_chars(rgb.data(), rgb.data() + 6, cmd.color, 16);
     if (color.ec != std::errc{} || color.ptr != rgb.data() + 6) return false;
-    if (!Number(line, cmd.x, 0, 319) || !Number(line, cmd.y, 0, 239)) return false;
+    if (!Point(line, cmd.x, cmd.y)) return false;
 
     if (kind == "rect") {
         cmd.kind = Kind::Rect;
-        if (!Number(line, cmd.width, 1, 320) || !Number(line, cmd.height, 1, 240)) return false;
+        if (!Number(line, cmd.width, 1, kScreenWidth) || !Number(line, cmd.height, 1, kScreenHeight)) return false;
     } else if (kind == "circle" || kind == "ring") {
         cmd.kind = kind == "circle" ? Kind::Circle : Kind::Ring;
         if (!Number(line, cmd.radius, 1, 160)) return false;
         if (cmd.kind == Kind::Ring && !Number(line, cmd.stroke, 1, 16)) return false;
     } else if (kind == "line") {
         cmd.kind = Kind::Line;
-        if (!Number(line, cmd.x2, 0, 319) || !Number(line, cmd.y2, 0, 239) ||
-            !Number(line, cmd.stroke, 1, 16)) return false;
+        if (!Point(line, cmd.x2, cmd.y2) || !Number(line, cmd.stroke, 1, 16)) return false;
     } else if (kind == "label") {
         cmd.kind = Kind::Label;
         if (!Number(line, cmd.font_size, 16, 24) || cmd.font_size % 4 != 0) return false;

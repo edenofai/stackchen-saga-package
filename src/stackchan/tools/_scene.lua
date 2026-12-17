@@ -3,6 +3,7 @@
 local source = ...
 local commands = {}
 local lv = {}
+local screen_width, screen_height = 320, 240
 
 -- Raise an error at the given level, like error(), but only blame lines in the drawing.
 -- A tail call such as `return lv.circle(...)` removes the drawing's frame, which would
@@ -34,12 +35,14 @@ local function emit(kind, color, x, y, ...)
     end
     -- Coordinate validation goes through emit, one more frame than the shape-specific arguments.
     commands[#commands + 1] = table.concat({
-        kind, string.sub(color, 2), number(kind, "x", x, 0, 319, 4), number(kind, "y", y, 0, 239, 4), ...
+        kind, string.sub(color, 2),
+        number(kind, "x", x, -screen_width, 2 * screen_width - 1, 4),
+        number(kind, "y", y, -screen_height, 2 * screen_height - 1, 4), ...
     }, " ")
 end
 
 function lv.rect(x, y, w, h, color)
-    emit("rect", color, x, y, number("rect", "w", w, 1, 320), number("rect", "h", h, 1, 240))
+    emit("rect", color, x, y, number("rect", "w", w, 1, screen_width), number("rect", "h", h, 1, screen_height))
 end
 
 function lv.circle(x, y, radius, color)
@@ -51,7 +54,9 @@ function lv.ring(x, y, radius, color, width)
 end
 
 function lv.line(x, y, x2, y2, color, width)
-    emit("line", color, x, y, number("line", "x2", x2, 0, 319), number("line", "y2", y2, 0, 239),
+    emit("line", color, x, y,
+        number("line", "x2", x2, -screen_width, 2 * screen_width - 1),
+        number("line", "y2", y2, -screen_height, 2 * screen_height - 1),
         number("line", "width", width or 2, 1, 16))
 end
 
