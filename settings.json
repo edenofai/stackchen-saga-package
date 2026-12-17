@@ -8,7 +8,7 @@
     "provider": "openai",
     "base_url": "http://127.0.0.1:1200/v1",
     "local_model": "Qwen4-35B-A3B-Uncensored-oQ4e-mtp",
-    "openai_model": "gpt-6-luna",
+    "openai_model": "gpt-6-sol",
     "anthropic_model": "",
     "gemini_model": "",
     "reasoning": "low",
