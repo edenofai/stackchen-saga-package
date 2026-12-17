@@ -72,8 +72,8 @@ On an Apple Silicon Mac with Homebrew, run this once. The bridge requires Python
 
 ```sh
 brew install uv opus ffmpeg
-git clone https://github.com/edenofai/stackchen-saga-patch.git
-cd stackchen-saga-patch
+git clone https://github.com/edenofai/stackchen-saga-package.git
+cd stackchen-saga-package
 if [ ! -e .env ]; then
   (umask 077
    stackchan_token=$(openssl rand -hex 24) &&
