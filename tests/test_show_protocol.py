@@ -89,3 +89,55 @@ class ShowProtocolTest(unittest.IsolatedAsyncioTestCase):
         ]:
             await self.check_scene(f"lv.label('{text}',0,0,{size})",
                                    f"label FFC24A 0 0 {size} {text}", accepted=accepted)
+
+    async def test_animation_count(self):
+        for count in (32, 33):
+            await self.check_scene(
+                f"local c=lv.circle(0,0,1)\nfor i=1,{count} do lv.anim(c,'x',0,10,500) end",
+                "circle FFC24A 0 0 1\n" + "\n".join(["anim 0 x 0 10 500 ease_in_out once 0"] * count),
+                accepted=count == 32,
+            )
+
+    async def test_animation_properties_and_timing(self):
+        for lua, scene, accepted in [
+            ("local r=lv.rect(0,0,10,10); lv.anim(r,'w',1,320,50,'linear','once',0)",
+             "rect FFC24A 0 0 10 10\nanim 0 w 1 320 50 linear once 0", True),
+            ("local r=lv.rect(0,0,10,10); lv.anim(r,'h',1,240,30000,'ease_in','loop',30000)",
+             "rect FFC24A 0 0 10 10\nanim 0 h 1 240 30000 ease_in loop 30000", True),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'radius',1,160,500,'overshoot','pingpong',0)",
+             "circle FFC24A 0 0 5\nanim 0 radius 1 160 500 overshoot pingpong 0", True),
+            ("local g=lv.ring(0,0,5); lv.anim(g,'width',1,16,500,'bounce','once',0)",
+             "ring FFC24A 0 0 5 2\nanim 0 width 1 16 500 bounce once 0", True),
+            ("local l=lv.line(0,0,10,10); lv.anim(l,'x2',-320,639,500,'ease_out','once',0)",
+             "line FFC24A 0 0 10 10 2\nanim 0 x2 -320 639 500 ease_out once 0", True),
+            ("local l=lv.line(0,0,10,10); lv.anim(l,'y2',-240,479,500,'ease_in_out','once',0)",
+             "line FFC24A 0 0 10 10 2\nanim 0 y2 -240 479 500 ease_in_out once 0", True),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'w',1,10,500)",
+             "circle FFC24A 0 0 5\nanim 0 w 1 10 500 ease_in_out once 0", False),
+            ("local r=lv.rect(0,0,10,10); lv.anim(r,'radius',1,10,500)",
+             "rect FFC24A 0 0 10 10\nanim 0 radius 1 10 500 ease_in_out once 0", False),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'x',0,10,49)",
+             "circle FFC24A 0 0 5\nanim 0 x 0 10 49 ease_in_out once 0", False),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'x',0,10,30001)",
+             "circle FFC24A 0 0 5\nanim 0 x 0 10 30001 ease_in_out once 0", False),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'x',0,10,500,'linear','once',-1)",
+             "circle FFC24A 0 0 5\nanim 0 x 0 10 500 linear once -1", False),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'x',0,10,500,'linear','once',30001)",
+             "circle FFC24A 0 0 5\nanim 0 x 0 10 500 linear once 30001", False),
+        ]:
+            await self.check_scene(lua, scene, accepted=accepted)
+
+    async def test_orbit_limits(self):
+        for r, start, end, accepted in [
+            (1, -3600, 3600, True),
+            (320, 0, 360, True),
+            (0, 0, 360, False),
+            (321, 0, 360, False),
+            (50, -3601, 0, False),
+            (50, 0, 3601, False),
+        ]:
+            await self.check_scene(
+                f"local c=lv.circle(0,0,5); lv.orbit(c,160,120,{r},{start},{end},1000)",
+                f"circle FFC24A 0 0 5\norbit 0 160 120 {r} {start} {end} 1000 linear loop 0",
+                accepted=accepted,
+            )

@@ -2,8 +2,11 @@
 -- host objects, loaders, filesystem, or debug functions.
 local source = ...
 local commands = {}
+local kinds = {}
+local animations = {}
 local lv = {}
 local screen_width, screen_height = 320, 240
+local max_commands, max_animations = 64, 32
 
 -- Raise an error at the given level, like error(), but only blame lines in the drawing.
 -- A tail call such as `return lv.circle(...)` removes the drawing's frame, which would
@@ -26,7 +29,7 @@ local function number(kind, argument, value, low, high, level)
 end
 
 local function emit(kind, color, x, y, ...)
-    if #commands >= 64 then
+    if #commands >= max_commands then
         fail("lv." .. kind .. ": at most 64 drawing commands", 3)
     end
     color = color or "#FFC24A"
@@ -34,30 +37,37 @@ local function emit(kind, color, x, y, ...)
         fail("lv." .. kind .. " color: expected #RRGGBB", 3)
     end
     -- Coordinate validation goes through emit, one more frame than the shape-specific arguments.
-    commands[#commands + 1] = table.concat({
+    local id = #commands + 1
+    commands[id] = table.concat({
         kind, string.sub(color, 2),
         number(kind, "x", x, -screen_width, 2 * screen_width - 1, 4),
         number(kind, "y", y, -screen_height, 2 * screen_height - 1, 4), ...
     }, " ")
+    kinds[id] = kind
+    return id
 end
 
 function lv.rect(x, y, w, h, color)
-    emit("rect", color, x, y, number("rect", "w", w, 1, screen_width), number("rect", "h", h, 1, screen_height))
+    local id = emit("rect", color, x, y, number("rect", "w", w, 1, screen_width), number("rect", "h", h, 1, screen_height))
+    return id
 end
 
 function lv.circle(x, y, radius, color)
-    emit("circle", color, x, y, number("circle", "radius", radius, 1, 160))
+    local id = emit("circle", color, x, y, number("circle", "radius", radius, 1, 160))
+    return id
 end
 
 function lv.ring(x, y, radius, color, width)
-    emit("ring", color, x, y, number("ring", "radius", radius, 1, 160), number("ring", "width", width or 2, 1, 16))
+    local id = emit("ring", color, x, y, number("ring", "radius", radius, 1, 160), number("ring", "width", width or 2, 1, 16))
+    return id
 end
 
 function lv.line(x, y, x2, y2, color, width)
-    emit("line", color, x, y,
+    local id = emit("line", color, x, y,
         number("line", "x2", x2, -screen_width, 2 * screen_width - 1),
         number("line", "y2", y2, -screen_height, 2 * screen_height - 1),
         number("line", "width", width or 2, 1, 16))
+    return id
 end
 
 function lv.label(text, x, y, size, color)
@@ -75,7 +85,68 @@ function lv.label(text, x, y, size, color)
                 "lv.label text: unsupported character U+%04X (use printable ASCII, degree sign or bullet)", codepoint), 2)
         end
     end
-    emit("label", color, x, y, math.tointeger(size), text)
+    local id = emit("label", color, x, y, math.tointeger(size), text)
+    return id
+end
+
+local anim_props = {
+    x = {low = -screen_width, high = 2 * screen_width - 1},
+    y = {low = -screen_height, high = 2 * screen_height - 1},
+    w = {low = 1, high = screen_width, kinds = {rect = true}},
+    h = {low = 1, high = screen_height, kinds = {rect = true}},
+    radius = {low = 1, high = 160, kinds = {circle = true, ring = true}},
+    width = {low = 1, high = 16, kinds = {ring = true, line = true}},
+    x2 = {low = -screen_width, high = 2 * screen_width - 1, kinds = {line = true}},
+    y2 = {low = -screen_height, high = 2 * screen_height - 1, kinds = {line = true}},
+}
+local eases = {linear = true, ease_in = true, ease_out = true, ease_in_out = true, overshoot = true, bounce = true}
+local modes = {once = true, loop = true, pingpong = true}
+
+local function shape_index(fn, shape)
+    if math.type(shape) ~= "integer" or shape < 1 or shape > #commands then
+        fail(string.format("lv.%s shape: expected a shape returned by lv.*", fn), 3)
+    end
+    return shape
+end
+
+local function anim_timing(fn, ms, ease, mode, delay)
+    if #animations >= max_animations then
+        fail("lv." .. fn .. ": at most 32 animations", 3)
+    end
+    if type(ease) ~= "string" or not eases[ease] then
+        fail("lv." .. fn .. " ease: expected linear, ease_in, ease_out, ease_in_out, overshoot or bounce", 3)
+    end
+    if type(mode) ~= "string" or not modes[mode] then
+        fail("lv." .. fn .. " mode: expected once, loop or pingpong", 3)
+    end
+    return number(fn, "ms", ms, 50, 30000, 4), ease, mode, number(fn, "delay", delay, 0, 30000, 4)
+end
+
+function lv.anim(shape, prop, from, to, ms, ease, mode, delay)
+    local id = shape_index("anim", shape)
+    local spec = type(prop) == "string" and anim_props[prop] or nil
+    if not spec then
+        fail("lv.anim prop: expected x, y, w, h, radius, width, x2 or y2", 2)
+    end
+    if spec.kinds and not spec.kinds[kinds[id]] then
+        fail(string.format("lv.anim prop: %s is not valid for %s", prop, kinds[id]), 2)
+    end
+    local from_n = number("anim", "from", from, spec.low, spec.high)
+    local to_n = number("anim", "to", to, spec.low, spec.high)
+    local dur, ease_s, mode_s, delay_n = anim_timing("anim", ms, ease or "ease_in_out", mode or "once", delay or 0)
+    animations[#animations + 1] = table.concat({"anim", id - 1, prop, from_n, to_n, dur, ease_s, mode_s, delay_n}, " ")
+end
+
+function lv.orbit(shape, cx, cy, radius, from_deg, to_deg, ms, ease, mode, delay)
+    local id = shape_index("orbit", shape)
+    local cx_n = number("orbit", "cx", cx, -screen_width, 2 * screen_width - 1)
+    local cy_n = number("orbit", "cy", cy, -screen_height, 2 * screen_height - 1)
+    local r_n = number("orbit", "radius", radius, 1, screen_width)
+    local from_n = number("orbit", "from_deg", from_deg, -3600, 3600)
+    local to_n = number("orbit", "to_deg", to_deg, -3600, 3600)
+    local dur, ease_s, mode_s, delay_n = anim_timing("orbit", ms, ease or "linear", mode or "loop", delay or 0)
+    animations[#animations + 1] = table.concat(
+        {"orbit", id - 1, cx_n, cy_n, r_n, from_n, to_n, dur, ease_s, mode_s, delay_n}, " ")
 end
 
 -- Give the drawing its own library tables so it cannot change validation.
@@ -96,5 +167,8 @@ draw()
 debug.sethook()
 if #commands == 0 then error("empty drawing", 0) end
 local scene = table.concat(commands, "\n")
+if #animations > 0 then
+    scene = scene .. "\n" .. table.concat(animations, "\n")
+end
 if #scene > 4096 then error("drawing exceeds 4096 bytes", 0) end
 return scene

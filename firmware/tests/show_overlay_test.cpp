@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <hal/board/show_overlay.h>
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 
@@ -69,12 +70,57 @@ int main()
         assert(lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN));
         assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
 
-        overlay.Show(*Parse("circle FFC24A 160 120 5"), 1);
+        auto advance = [&](uint32_t ms) {
+            for (uint32_t elapsed = 0; elapsed < ms; elapsed += 25) {
+                lv_tick_inc(std::min<uint32_t>(25, ms - elapsed));
+                lv_timer_handler();
+            }
+            lv_refr_now(display);
+        };
+
+        // Native linear animation moves the circle and clears its old dirty area.
+        overlay.Show(*Parse("circle 00FF00 100 120 8\nanim 0 x 20 200 400 linear once 0"), 5);
+        lv_refr_now(display);
+        assert(pixels[120][20] == 0x07e0 && pixels[120][200] == 0);
+        advance(200);
+        assert(pixels[120][20] == 0 && pixels[120][110] == 0x07e0);
+        advance(250);
+        assert(pixels[120][110] == 0 && pixels[120][200] == 0x07e0);
+
+        // Chained animations on the same channel wait for their delay without clobbering the first.
+        overlay.Show(*Parse("circle 00FF00 100 120 6\n"
+                            "anim 0 x 20 100 200 linear once 0\n"
+                            "anim 0 x 100 200 200 linear once 200"), 5);
+        lv_refr_now(display);
+        assert(pixels[120][20] == 0x07e0 && pixels[120][100] == 0);
+        advance(200);
+        assert(pixels[120][100] == 0x07e0);
+        advance(250);
+        assert(pixels[120][200] == 0x07e0);
+
+        // Orbit moves a circle's center and a line's endpoint, and overshoot clamps safely.
+        overlay.Show(*Parse("circle 00FF00 160 120 6\nline FFFFFF 160 120 220 120 2\n"
+                            "orbit 0 160 120 60 0 180 400 linear loop 0\n"
+                            "orbit 1 160 120 40 0 90 200 linear once 0\n"
+                            "anim 0 radius 10 1 200 overshoot once 0"), 5);
+        lv_refr_now(display);
+        assert(pixels[120][220] == 0x07e0);
+        advance(200);
+        assert(pixels[180][160] == 0x07e0 && pixels[120][220] == 0);
+        assert(pixels[155][160] == 0xffff);
+
+        // Ping-pong loops back and teardown stops active infinite animations cleanly.
+        overlay.Show(*Parse("circle 00FF00 20 120 6\nanim 0 x 20 200 200 linear pingpong 0"), 5);
+        lv_refr_now(display);
+        advance(200);
+        assert(pixels[120][200] == 0x07e0);
+        advance(200);
+        assert(pixels[120][20] == 0x07e0);
     }
     assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
     assert(lv_obj_get_child_count(lv_screen_active()) == 1);
     lv_tick_inc(1100);
-    lv_timer_handler();  // teardown must also remove the pending expiry callback
+    lv_timer_handler();  // teardown must also remove pending expiry and animation callbacks
     lv_display_delete(display);
     lv_deinit();
 }

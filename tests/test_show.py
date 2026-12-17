@@ -41,6 +41,27 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
             SHOW, duration=10, scene="rect 111122 0 0 320 240\ncircle FFC24A 10 10 4\ncircle FFC24A 20 10 4\n"
                                      "ring 99bbff 160 120 90 3\nline FFC24A 0 0 319 2 2\nlabel FFC24A 5 30 20 Hello world")
 
+    async def test_native_animations_compile_after_shapes(self):
+        code = """
+        local bar = lv.rect(40, 180, 30, 10, "#4AD9FF")
+        local dot = lv.circle(160, 120, 8)
+        local hand = lv.line(160, 120, 160, 70, "#FFFFFF", 3)
+        lv.anim(bar, "h", 10, 120, 800, "ease_out", "once", 100)
+        lv.anim(dot, "radius", 6, 14, 600)
+        lv.orbit(dot, 160, 120, 60, 0, 360, 3000)
+        lv.orbit(hand, 160, 120, 50, -90, 270, 4000, "linear", "pingpong", 50)
+        """
+        self.assertEqual(
+            await compile_scene(code),
+            "rect 4AD9FF 40 180 30 10\n"
+            "circle FFC24A 160 120 8\n"
+            "line FFFFFF 160 120 160 70 3\n"
+            "anim 0 h 10 120 800 ease_out once 100\n"
+            "anim 1 radius 6 14 600 ease_in_out once 0\n"
+            "orbit 1 160 120 60 0 360 3000 linear loop 0\n"
+            "orbit 2 160 120 50 -90 270 4000 linear pingpong 50",
+        )
+
     async def test_bad_script_cannot_send_partial_instructions(self):
         for code in [
             "while true do end", "local a='x' for i=1,25 do a=a..a end",
@@ -81,6 +102,20 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
             ("lv.ring(0,0,4,'red')", "lv.ring color: expected #RRGGBB"),
             ("lv.label('你好',0,0)",
              "lv.label text: unsupported character U+4F60 (use printable ASCII, degree sign or bullet)"),
+            ("lv.anim(99,'x',0,10,500)", "lv.anim shape: expected a shape returned by lv.*"),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'w',1,10,500)", "lv.anim prop: w is not valid for circle"),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'scale',1,10,500)",
+             "lv.anim prop: expected x, y, w, h, radius, width, x2 or y2"),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'radius',1,200,500)", "lv.anim to: expected 1..160, got 200"),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'x',0,10,20)", "lv.anim ms: expected 50..30000, got 20"),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'x',0,10,500,'cubic')",
+             "lv.anim ease: expected linear, ease_in, ease_out, ease_in_out, overshoot or bounce"),
+            ("local c=lv.circle(0,0,5); lv.anim(c,'x',0,10,500,'linear','forever')",
+             "lv.anim mode: expected once, loop or pingpong"),
+            ("local c=lv.circle(0,0,5); lv.orbit(c,160,120,0,0,360,1000)",
+             "lv.orbit radius: expected 1..320, got 0"),
+            ("local c=lv.circle(0,0,5); for i=1,33 do lv.anim(c,'x',0,10,500) end",
+             "lv.anim: at most 32 animations"),
         ]:
             with self.subTest(code=code):
                 result = await self.tools["show"].ainvoke({"code": "\n\n\n" + code})
@@ -93,6 +128,9 @@ class ShowTest(unittest.IsolatedAsyncioTestCase):
             ("\nreturn lv.circle(0,0,999)", "drawing: lv.circle radius: expected 1..160, got 999"),
             ("return lv.rect(0,'top',10,10)", "drawing: lv.rect y: expected a number, got string"),
             ("return lv.label('x',0,0,18)", "drawing: lv.label size: expected 16, 20 or 24"),
+            ("local c=lv.circle(0,0,5); return lv.anim(c,'x',0,10,10)", "drawing: lv.anim ms: expected 50..30000, got 10"),
+            ("local c=lv.circle(0,0,5); return lv.orbit(c,0,0,400,0,360,500)",
+             "drawing: lv.orbit radius: expected 1..320, got 400"),
             # Inside a helper, the error points at the line that called the helper.
             ("local function dot(r) return lv.circle(0,0,r) end\n\ndot(999)",
              "drawing:3: lv.circle radius: expected 1..160, got 999"),

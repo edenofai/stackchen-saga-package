@@ -1,4 +1,4 @@
-"""Compile a single static drawing on the bridge and send it to StackChan."""
+"""Compile a drawing (with optional LVGL animations) on the bridge and send it to StackChan."""
 
 import asyncio
 from contextlib import suppress
@@ -20,10 +20,16 @@ class ShowArgs(ToolArgs):
         min_length=1, max_length=8192,
         description="Lua for a black 320×240 screen (0,0 at top left). "
                     "Coordinates, including line endpoints, can extend off screen (x -320..639, y -240..479). "
-                    "Off-screen portions are clipped. Up to 64 shapes: "
+                    "Off-screen portions are clipped. Up to 64 shapes (each returns a handle): "
                     "lv.rect(x,y,w,h,color), lv.circle(x,y,radius,color), lv.ring(x,y,radius,color,width), "
                     "lv.line(x,y,x2,y2,color,width), lv.label(text,x,y,size,color). "
                     "Optional: color '#RRGGBB' (default '#FFC24A'), width 1–16 (2), label size 16, 20 or 24 (20). "
+                    "Up to 32 native animations (ms 50–30000, delay 0–30000): "
+                    "lv.anim(shape,prop,from,to,ms,ease,mode,delay) animates x, y, w/h (rect), radius (circle/ring), "
+                    "width (ring/line), or x2/y2 (line); defaults ease='ease_in_out', mode='once', delay=0. "
+                    "lv.orbit(shape,cx,cy,r,from_deg,to_deg,ms,ease,mode,delay) orbits x,y (or line x2,y2) around cx,cy "
+                    "(r 1–320, deg -3600..3600, 0°=right, clockwise); defaults ease='linear', mode='loop', delay=0. "
+                    "Easing: linear, ease_in, ease_out, ease_in_out, overshoot, bounce. Mode: once, loop, pingpong. "
                     "Use radii 1–160 and single-line labels (≤96 UTF-8 bytes) with printable ASCII, ° or •. "
                     "Includes math, string.format, string.sub, string.upper, string.lower, string.len, "
                     "table.insert, table.concat, table.unpack, type and select.",

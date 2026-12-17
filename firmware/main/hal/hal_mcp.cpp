@@ -37,7 +37,7 @@ void Hal::xiaozhi_mcp_init()
 #endif
 
     mcp_server.AddTool(
-        "self.screen.show", "Show a static drawing. An empty scene with zero duration dismisses it.",
+        "self.screen.show", "Show a drawing (optionally animated). An empty scene with zero duration dismisses it.",
         PropertyList({Property("scene", kPropertyTypeString).SetMaxLength(show::kMaxBytes),
                       Property("duration", kPropertyTypeInteger, 0, 30)}),
         [](const PropertyList& properties) -> ReturnValue {

@@ -384,23 +384,78 @@ index aab08f04d2c47bb8e4ebcf9543fad43c43975591..0a266bbbba7aebc5e27f03867685b4a5
  uint8_t board_get_backlight_brightness();
 diff --git a/firmware/main/hal/board/show_overlay.cc b/firmware/main/hal/board/show_overlay.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..91f259f637d0ebd649ab6da269247581be3597e5
+index 0000000000000000000000000000000000000000..53e9a9e0ee66a7be8f2acbaeb8525d2cbe703dd4
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.cc
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,268 @@
 +// SPDX-License-Identifier: MIT
 +#include "show_overlay.h"
 +#include <algorithm>
++#include <cmath>
 +#include <utility>
 +
 +namespace stackchan::show {
 +namespace {
++
++constexpr float kDegToRad = 3.14159265f / 180.0f;
 +
 +const lv_font_t* Font(int size)
 +{
 +    if (size == 16) return &lv_font_montserrat_16;
 +    if (size == 24) return &lv_font_montserrat_24;
 +    return &lv_font_montserrat_20;
++}
++
++lv_area_t Bounds(const Command& cmd)
++{
++    if (cmd.kind == Kind::Line) {
++        const int pad = cmd.stroke + 1;
++        return {std::min(cmd.x, cmd.x2) - pad, std::min(cmd.y, cmd.y2) - pad,
++                std::max(cmd.x, cmd.x2) + pad, std::max(cmd.y, cmd.y2) + pad};
++    }
++    if (cmd.kind == Kind::Label) {
++        return {cmd.x, cmd.y, kScreenWidth - 1, cmd.y + Font(cmd.font_size)->line_height - 1};
++    }
++    if (cmd.kind == Kind::Rect) {
++        return {cmd.x, cmd.y, cmd.x + cmd.width - 1, cmd.y + cmd.height - 1};
++    }
++    const int r = cmd.radius + 1;
++    return {cmd.x - r, cmd.y - r, cmd.x + r, cmd.y + r};
++}
++
++void Invalidate(lv_obj_t* panel, lv_area_t area)
++{
++    area.x1 = std::max<int32_t>(0, area.x1);
++    area.y1 = std::max<int32_t>(0, area.y1);
++    area.x2 = std::min<int32_t>(kScreenWidth - 1, area.x2);
++    area.y2 = std::min<int32_t>(kScreenHeight - 1, area.y2);
++    if (area.x1 <= area.x2 && area.y1 <= area.y2) lv_obj_invalidate_area(panel, &area);
++}
++
++lv_anim_path_cb_t PathCb(AnimEase ease)
++{
++    switch (ease) {
++        case AnimEase::Linear:    return lv_anim_path_linear;
++        case AnimEase::EaseIn:    return lv_anim_path_ease_in;
++        case AnimEase::EaseOut:   return lv_anim_path_ease_out;
++        case AnimEase::EaseInOut: return lv_anim_path_ease_in_out;
++        case AnimEase::Overshoot: return lv_anim_path_overshoot;
++        case AnimEase::Bounce:    return lv_anim_path_bounce;
++    }
++    return lv_anim_path_linear;
++}
++
++bool TouchesPosition(AnimProp prop)
++{
++    return prop == AnimProp::X || prop == AnimProp::Y || prop == AnimProp::X2 || prop == AnimProp::Y2 ||
++           prop == AnimProp::Orbit;
++}
++
++bool SameChannel(const Animation& a, const Animation& b)
++{
++    if (a.target != b.target) return false;
++    return a.prop == b.prop || ((a.prop == AnimProp::Orbit || b.prop == AnimProp::Orbit) &&
++                                TouchesPosition(a.prop) && TouchesPosition(b.prop));
 +}
 +
 +void Draw(lv_layer_t* layer, const Command& cmd)
@@ -425,8 +480,9 @@ index 0000000000000000000000000000000000000000..91f259f637d0ebd649ab6da269247581
 +    }
 +
 +    if (cmd.kind == Kind::Label) {
++        if (x >= kScreenWidth) return;
 +        const auto* font = Font(cmd.font_size);
-+        const lv_area_t area{x, y, 319, y + font->line_height - 1};
++        const lv_area_t area{x, y, kScreenWidth - 1, y + font->line_height - 1};
 +        if (area.y2 < strip.y1 || area.y1 > strip.y2) return;
 +        lv_draw_label_dsc_t label;
 +        lv_draw_label_dsc_init(&label);
@@ -463,7 +519,7 @@ index 0000000000000000000000000000000000000000..91f259f637d0ebd649ab6da269247581
 +{
 +    panel_ = lv_obj_create(lv_screen_active());
 +    lv_obj_remove_style_all(panel_);
-+    lv_obj_set_size(panel_, 320, 240);
++    lv_obj_set_size(panel_, kScreenWidth, kScreenHeight);
 +    lv_obj_set_style_bg_color(panel_, lv_color_black(), 0);
 +    lv_obj_set_style_bg_opa(panel_, LV_OPA_COVER, 0);
 +    lv_obj_remove_flag(panel_, LV_OBJ_FLAG_SCROLLABLE);
@@ -472,7 +528,7 @@ index 0000000000000000000000000000000000000000..91f259f637d0ebd649ab6da269247581
 +    lv_obj_add_event_cb(panel_, [](lv_event_t* event) {
 +        auto* self = static_cast<Overlay*>(lv_event_get_user_data(event));
 +        auto* layer = lv_event_get_layer(event);
-+        for (const auto& cmd : self->scene_) Draw(layer, cmd);
++        for (const auto& cmd : self->scene_.commands) Draw(layer, cmd);
 +    }, LV_EVENT_DRAW_MAIN, this);
 +    lv_obj_add_event_cb(panel_, [](lv_event_t* event) {
 +        static_cast<Overlay*>(lv_event_get_user_data(event))->Dismiss();
@@ -484,13 +540,98 @@ index 0000000000000000000000000000000000000000..91f259f637d0ebd649ab6da269247581
 +    lv_timer_pause(timer_);
 +}
 +
++void Overlay::ApplyAnim(void* var, int32_t value)
++{
++    const auto* run = static_cast<RunningAnim*>(var);
++    auto* self = run->overlay;
++    const auto& anim = self->scene_.animations[run->index];
++    auto& cmd = self->scene_.commands[anim.target];
++    const lv_area_t before = Bounds(cmd);
++
++    bool changed = false;
++    auto assign = [&](int& field, int next) {
++        if (field == next) return;
++        field = next;
++        changed = true;
++    };
++
++    switch (anim.prop) {
++        case AnimProp::X:      assign(cmd.x, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
++        case AnimProp::Y:      assign(cmd.y, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
++        case AnimProp::W:      assign(cmd.width, std::clamp<int>(value, 1, kScreenWidth)); break;
++        case AnimProp::H:      assign(cmd.height, std::clamp<int>(value, 1, kScreenHeight)); break;
++        case AnimProp::Radius: assign(cmd.radius, std::clamp<int>(value, 1, kMaxRadius)); break;
++        case AnimProp::Stroke: assign(cmd.stroke, std::clamp<int>(value, 1, kMaxStroke)); break;
++        case AnimProp::X2:     assign(cmd.x2, std::clamp<int>(value, -kScreenWidth, 2 * kScreenWidth - 1)); break;
++        case AnimProp::Y2:     assign(cmd.y2, std::clamp<int>(value, -kScreenHeight, 2 * kScreenHeight - 1)); break;
++        case AnimProp::Orbit: {
++            const float rad = static_cast<float>(value) * kDegToRad;
++            const int nx = anim.cx + static_cast<int>(std::lround(std::cos(rad) * anim.orbit_r));
++            const int ny = anim.cy + static_cast<int>(std::lround(std::sin(rad) * anim.orbit_r));
++            assign(cmd.kind == Kind::Line ? cmd.x2 : cmd.x, nx);
++            assign(cmd.kind == Kind::Line ? cmd.y2 : cmd.y, ny);
++            break;
++        }
++    }
++    if (!changed) return;
++    Invalidate(self->panel_, before);
++    Invalidate(self->panel_, Bounds(cmd));
++}
++
++void Overlay::StartAnimations()
++{
++    if (scene_.animations.empty()) return;
++    // Fixed storage gives each lv_anim a distinct, stable var pointer until StopAnimations().
++    running_.resize(scene_.animations.size());
++    for (size_t i = 0; i < scene_.animations.size(); ++i) {
++        const auto& anim = scene_.animations[i];
++        running_[i] = {this, i};
++
++        bool early = true;
++        for (size_t j = 0; j < scene_.animations.size(); ++j) {
++            if (j == i) continue;
++            const auto& other = scene_.animations[j];
++            if (SameChannel(anim, other) &&
++                (other.delay_ms < anim.delay_ms || (other.delay_ms == anim.delay_ms && j < i))) {
++                early = false;
++                break;
++            }
++        }
++
++        lv_anim_t a;
++        lv_anim_init(&a);
++        lv_anim_set_var(&a, &running_[i]);
++        lv_anim_set_exec_cb(&a, ApplyAnim);
++        lv_anim_set_values(&a, anim.from, anim.to);
++        lv_anim_set_duration(&a, anim.duration_ms);
++        if (anim.delay_ms > 0) lv_anim_set_delay(&a, anim.delay_ms);
++        lv_anim_set_path_cb(&a, PathCb(anim.ease));
++        if (anim.mode == AnimMode::Loop) {
++            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
++        } else if (anim.mode == AnimMode::PingPong) {
++            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
++            lv_anim_set_reverse_duration(&a, anim.duration_ms);
++        }
++        lv_anim_set_early_apply(&a, early);
++        lv_anim_start(&a);
++    }
++}
++
++void Overlay::StopAnimations()
++{
++    for (auto& run : running_) lv_anim_delete(&run, nullptr);
++    running_.clear();
++}
++
 +void Overlay::Show(Scene scene, int seconds)
 +{
-+    // Keep face animations from invalidating the static scene on every lip-sync tick.
++    StopAnimations();
++    // Keep face animations from invalidating the scene on every lip-sync tick.
 +    lv_obj_add_flag(face_, LV_OBJ_FLAG_HIDDEN);
 +    scene_ = std::move(scene);
 +    lv_obj_move_foreground(panel_);
 +    lv_obj_remove_flag(panel_, LV_OBJ_FLAG_HIDDEN);
++    StartAnimations();
 +    lv_obj_invalidate(panel_);
 +    lv_timer_set_period(timer_, seconds * 1000);
 +    lv_timer_reset(timer_);
@@ -499,7 +640,8 @@ index 0000000000000000000000000000000000000000..91f259f637d0ebd649ab6da269247581
 +
 +void Overlay::Dismiss()
 +{
-+    if (scene_.empty()) return;
++    if (scene_.commands.empty()) return;
++    StopAnimations();
 +    lv_timer_pause(timer_);
 +    lv_obj_add_flag(panel_, LV_OBJ_FLAG_HIDDEN);
 +    lv_obj_remove_flag(face_, LV_OBJ_FLAG_HIDDEN);
@@ -516,13 +658,15 @@ index 0000000000000000000000000000000000000000..91f259f637d0ebd649ab6da269247581
 +}  // namespace stackchan::show
 diff --git a/firmware/main/hal/board/show_overlay.h b/firmware/main/hal/board/show_overlay.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..cbad60b0b889038494e844f5062bc9a83157b2bd
+index 0000000000000000000000000000000000000000..d8f2b1d986ceccdc2751f0caefea19b6feb1a85e
 --- /dev/null
 +++ b/firmware/main/hal/board/show_overlay.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,38 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +
++#include <cstddef>
++#include <vector>
 +#include <lvgl.h>
 +#include <stackchan/show/scene.h>
 +
@@ -539,10 +683,20 @@ index 0000000000000000000000000000000000000000..cbad60b0b889038494e844f5062bc9a8
 +    ~Overlay();
 +
 +private:
++    struct RunningAnim {
++        Overlay* overlay;
++        size_t index;
++    };
++
++    void StartAnimations();
++    void StopAnimations();
++    static void ApplyAnim(void* var, int32_t value);
++
 +    lv_obj_t* face_ = nullptr;
 +    lv_obj_t* panel_ = nullptr;
 +    lv_timer_t* timer_ = nullptr;
 +    Scene scene_;
++    std::vector<RunningAnim> running_;
 +};
 +
 +}  // namespace stackchan::show
@@ -1329,7 +1483,7 @@ index 3ca8a143910f2dfc8aa9b7cfddc59f5d3e6413e5..485c4a8114ae3b44f366935cd751f541
      motion.setAutoTorqueReleaseEnabled(true);
  
 diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
-index 0d738517145291bc5dee83a17a5e3bfac6f355e6..b55c71e29228894433f0e57e9b4415dd727ff13e 100644
+index 0d738517145291bc5dee83a17a5e3bfac6f355e6..b03c61d83edbabfd690326e7227578d0e009270a 100644
 --- a/firmware/main/hal/hal_mcp.cpp
 +++ b/firmware/main/hal/hal_mcp.cpp
 @@ -8,6 +8,9 @@
@@ -1360,7 +1514,7 @@ index 0d738517145291bc5dee83a17a5e3bfac6f355e6..b55c71e29228894433f0e57e9b4415dd
 +#endif
 +
 +    mcp_server.AddTool(
-+        "self.screen.show", "Show a static drawing. An empty scene with zero duration dismisses it.",
++        "self.screen.show", "Show a drawing (optionally animated). An empty scene with zero duration dismisses it.",
 +        PropertyList({Property("scene", kPropertyTypeString).SetMaxLength(show::kMaxBytes),
 +                      Property("duration", kPropertyTypeInteger, 0, 30)}),
 +        [](const PropertyList& properties) -> ReturnValue {
@@ -3629,10 +3783,10 @@ index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47
  }  // namespace stackchan::motion
 diff --git a/firmware/main/stackchan/show/scene.cpp b/firmware/main/stackchan/show/scene.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9365a33469e824dd6ce03179af52fbc680ddf65c
+index 0000000000000000000000000000000000000000..9bb703565b78140d24a8357ad63518c7860c930d
 --- /dev/null
 +++ b/firmware/main/stackchan/show/scene.cpp
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,167 @@
 +// SPDX-License-Identifier: MIT
 +#include "scene.h"
 +#include <algorithm>
@@ -3640,9 +3794,6 @@ index 0000000000000000000000000000000000000000..9365a33469e824dd6ce03179af52fbc6
 +
 +namespace stackchan::show {
 +namespace {
-+
-+constexpr int kScreenWidth = 320;
-+constexpr int kScreenHeight = 240;
 +
 +std::string_view Take(std::string_view& input, char separator)
 +{
@@ -3681,9 +3832,8 @@ index 0000000000000000000000000000000000000000..9365a33469e824dd6ce03179af52fbc6
 +    return true;
 +}
 +
-+bool ParseCommand(std::string_view line, Command& cmd)
++bool ParseCommand(std::string_view kind, std::string_view line, Command& cmd)
 +{
-+    const auto kind = Take(line, ' ');
 +    const auto rgb = Take(line, ' ');
 +    if (rgb.size() != 6) return false;
 +    const auto color = std::from_chars(rgb.data(), rgb.data() + 6, cmd.color, 16);
@@ -3695,11 +3845,11 @@ index 0000000000000000000000000000000000000000..9365a33469e824dd6ce03179af52fbc6
 +        if (!Number(line, cmd.width, 1, kScreenWidth) || !Number(line, cmd.height, 1, kScreenHeight)) return false;
 +    } else if (kind == "circle" || kind == "ring") {
 +        cmd.kind = kind == "circle" ? Kind::Circle : Kind::Ring;
-+        if (!Number(line, cmd.radius, 1, 160)) return false;
-+        if (cmd.kind == Kind::Ring && !Number(line, cmd.stroke, 1, 16)) return false;
++        if (!Number(line, cmd.radius, 1, kMaxRadius)) return false;
++        if (cmd.kind == Kind::Ring && !Number(line, cmd.stroke, 1, kMaxStroke)) return false;
 +    } else if (kind == "line") {
 +        cmd.kind = Kind::Line;
-+        if (!Point(line, cmd.x2, cmd.y2) || !Number(line, cmd.stroke, 1, 16)) return false;
++        if (!Point(line, cmd.x2, cmd.y2) || !Number(line, cmd.stroke, 1, kMaxStroke)) return false;
 +    } else if (kind == "label") {
 +        cmd.kind = Kind::Label;
 +        if (!Number(line, cmd.font_size, 16, 24) || cmd.font_size % 4 != 0) return false;
@@ -3712,28 +3862,104 @@ index 0000000000000000000000000000000000000000..9365a33469e824dd6ce03179af52fbc6
 +    return line.empty();
 +}
 +
++bool ParseProp(std::string_view token, Kind target_kind, AnimProp& prop, int& low, int& high)
++{
++    if (token == "x") { prop = AnimProp::X; low = -kScreenWidth; high = 2 * kScreenWidth - 1; return true; }
++    if (token == "y") { prop = AnimProp::Y; low = -kScreenHeight; high = 2 * kScreenHeight - 1; return true; }
++    if (token == "w" && target_kind == Kind::Rect) { prop = AnimProp::W; low = 1; high = kScreenWidth; return true; }
++    if (token == "h" && target_kind == Kind::Rect) { prop = AnimProp::H; low = 1; high = kScreenHeight; return true; }
++    if (token == "radius" && (target_kind == Kind::Circle || target_kind == Kind::Ring)) {
++        prop = AnimProp::Radius; low = 1; high = kMaxRadius; return true;
++    }
++    if (token == "width" && (target_kind == Kind::Ring || target_kind == Kind::Line)) {
++        prop = AnimProp::Stroke; low = 1; high = kMaxStroke; return true;
++    }
++    if (token == "x2" && target_kind == Kind::Line) { prop = AnimProp::X2; low = -kScreenWidth; high = 2 * kScreenWidth - 1; return true; }
++    if (token == "y2" && target_kind == Kind::Line) { prop = AnimProp::Y2; low = -kScreenHeight; high = 2 * kScreenHeight - 1; return true; }
++    return false;
++}
++
++bool ParseEase(std::string_view token, AnimEase& out)
++{
++    if (token == "linear") out = AnimEase::Linear;
++    else if (token == "ease_in") out = AnimEase::EaseIn;
++    else if (token == "ease_out") out = AnimEase::EaseOut;
++    else if (token == "ease_in_out") out = AnimEase::EaseInOut;
++    else if (token == "overshoot") out = AnimEase::Overshoot;
++    else if (token == "bounce") out = AnimEase::Bounce;
++    else return false;
++    return true;
++}
++
++bool ParseMode(std::string_view token, AnimMode& out)
++{
++    if (token == "once") out = AnimMode::Once;
++    else if (token == "loop") out = AnimMode::Loop;
++    else if (token == "pingpong") out = AnimMode::PingPong;
++    else return false;
++    return true;
++}
++
++bool ParseTiming(std::string_view& line, Animation& anim)
++{
++    return Number(line, anim.duration_ms, kMinAnimMs, kMaxAnimMs) &&
++           ParseEase(Take(line, ' '), anim.ease) &&
++           ParseMode(Take(line, ' '), anim.mode) &&
++           Number(line, anim.delay_ms, 0, kMaxAnimMs) &&
++           line.empty();
++}
++
++bool ParseAnimation(std::string_view kind, std::string_view line, const std::vector<Command>& commands, Animation& anim)
++{
++    if (commands.empty()) return false;
++    int target = 0;
++    if (!Number(line, target, 0, static_cast<int>(commands.size()) - 1)) return false;
++    anim.target = static_cast<size_t>(target);
++
++    if (kind == "anim") {
++        int low = 0, high = 0;
++        if (!ParseProp(Take(line, ' '), commands[anim.target].kind, anim.prop, low, high)) return false;
++        return Number(line, anim.from, low, high) && Number(line, anim.to, low, high) && ParseTiming(line, anim);
++    }
++    anim.prop = AnimProp::Orbit;
++    return Point(line, anim.cx, anim.cy) &&
++           Number(line, anim.orbit_r, 1, kScreenWidth) &&
++           Number(line, anim.from, -3600, 3600) &&
++           Number(line, anim.to, -3600, 3600) &&
++           ParseTiming(line, anim);
++}
++
 +}  // namespace
 +
 +std::optional<Scene> Parse(std::string_view source)
 +{
 +    if (source.empty() || source.size() > kMaxBytes) return std::nullopt;
-+    const size_t count = std::count(source.begin(), source.end(), '\n') + (source.back() != '\n');
-+    if (count > kMaxCommands) return std::nullopt;
++    const size_t lines = std::count(source.begin(), source.end(), '\n') + (source.back() != '\n');
++    if (lines > kMaxCommands + kMaxAnimations) return std::nullopt;
 +    Scene scene;
-+    scene.reserve(count);
++    scene.commands.reserve(std::min(lines, kMaxCommands));
 +    while (!source.empty()) {
-+        if (!ParseCommand(Take(source, '\n'), scene.emplace_back())) return std::nullopt;
++        std::string_view line = Take(source, '\n');
++        const auto kind = Take(line, ' ');
++        if (kind == "anim" || kind == "orbit") {
++            if (scene.animations.size() >= kMaxAnimations) return std::nullopt;
++            if (!ParseAnimation(kind, line, scene.commands, scene.animations.emplace_back())) return std::nullopt;
++        } else {
++            if (scene.commands.size() >= kMaxCommands) return std::nullopt;
++            if (!ParseCommand(kind, line, scene.commands.emplace_back())) return std::nullopt;
++        }
 +    }
++    if (scene.commands.empty()) return std::nullopt;
 +    return scene;
 +}
 +
 +}  // namespace stackchan::show
 diff --git a/firmware/main/stackchan/show/scene.h b/firmware/main/stackchan/show/scene.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a5a8fb92356b91b00dc8f50d2ed140c603370af
+index 0000000000000000000000000000000000000000..a84cb4fd9c9c091cdaee65e1f0ea8fd0de94cc0a
 --- /dev/null
 +++ b/firmware/main/stackchan/show/scene.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,59 @@
 +// SPDX-License-Identifier: MIT
 +#pragma once
 +
@@ -3747,8 +3973,18 @@ index 0000000000000000000000000000000000000000..7a5a8fb92356b91b00dc8f50d2ed140c
 +
 +constexpr size_t kMaxBytes = 4096;
 +constexpr size_t kMaxCommands = 64;
++constexpr size_t kMaxAnimations = 32;
++constexpr int kScreenWidth = 320;
++constexpr int kScreenHeight = 240;
++constexpr int kMaxRadius = 160;
++constexpr int kMaxStroke = 16;
++constexpr int kMinAnimMs = 50;
++constexpr int kMaxAnimMs = 30000;
 +
 +enum class Kind { Rect, Circle, Ring, Line, Label };
++enum class AnimProp { X, Y, W, H, Radius, Stroke, X2, Y2, Orbit };
++enum class AnimEase { Linear, EaseIn, EaseOut, EaseInOut, Overshoot, Bounce };
++enum class AnimMode { Once, Loop, PingPong };
 +
 +struct Command {
 +    Kind kind;
@@ -3761,9 +3997,24 @@ index 0000000000000000000000000000000000000000..7a5a8fb92356b91b00dc8f50d2ed140c
 +    std::string text;
 +};
 +
-+using Scene = std::vector<Command>;
++struct Animation {
++    size_t target = 0;
++    AnimProp prop = AnimProp::X;
++    int from = 0, to = 0;
++    int duration_ms = 0, delay_ms = 0;
++    AnimEase ease = AnimEase::EaseInOut;
++    AnimMode mode = AnimMode::Once;
++    int cx = 0, cy = 0, orbit_r = 0;
++};
 +
-+// Each line is "kind RRGGBB x y ..." with label text last, so spaces are literal.
++struct Scene {
++    std::vector<Command> commands;
++    std::vector<Animation> animations;
++};
++
++// Shape lines are "kind RRGGBB x y ..." with label text last, so spaces are literal.
++// Animation lines are "anim idx prop from to ms ease mode delay" or
++// "orbit idx cx cy r from_deg to_deg ms ease mode delay".
 +// Validate the entire scene before acquiring the display lock or replacing the old one.
 +std::optional<Scene> Parse(std::string_view source);
 +
@@ -7037,12 +7288,13 @@ index 0000000000000000000000000000000000000000..bac07d693a53b1bd37f3a47b594efea6
 +#endif
 diff --git a/firmware/tests/show_overlay_test.cpp b/firmware/tests/show_overlay_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..58286ee75a160f48bed1798de17ec6d9522e58de
+index 0000000000000000000000000000000000000000..c39b740a3534302a65e58ac91e0722972a06353f
 --- /dev/null
 +++ b/firmware/tests/show_overlay_test.cpp
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,126 @@
 +// SPDX-License-Identifier: MIT
 +#include <hal/board/show_overlay.h>
++#include <algorithm>
 +#include <cassert>
 +#include <cstring>
 +
@@ -7112,21 +7364,66 @@ index 0000000000000000000000000000000000000000..58286ee75a160f48bed1798de17ec6d9
 +        assert(lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN));
 +        assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
 +
-+        overlay.Show(*Parse("circle FFC24A 160 120 5"), 1);
++        auto advance = [&](uint32_t ms) {
++            for (uint32_t elapsed = 0; elapsed < ms; elapsed += 25) {
++                lv_tick_inc(std::min<uint32_t>(25, ms - elapsed));
++                lv_timer_handler();
++            }
++            lv_refr_now(display);
++        };
++
++        // Native linear animation moves the circle and clears its old dirty area.
++        overlay.Show(*Parse("circle 00FF00 100 120 8\nanim 0 x 20 200 400 linear once 0"), 5);
++        lv_refr_now(display);
++        assert(pixels[120][20] == 0x07e0 && pixels[120][200] == 0);
++        advance(200);
++        assert(pixels[120][20] == 0 && pixels[120][110] == 0x07e0);
++        advance(250);
++        assert(pixels[120][110] == 0 && pixels[120][200] == 0x07e0);
++
++        // Chained animations on the same channel wait for their delay without clobbering the first.
++        overlay.Show(*Parse("circle 00FF00 100 120 6\n"
++                            "anim 0 x 20 100 200 linear once 0\n"
++                            "anim 0 x 100 200 200 linear once 200"), 5);
++        lv_refr_now(display);
++        assert(pixels[120][20] == 0x07e0 && pixels[120][100] == 0);
++        advance(200);
++        assert(pixels[120][100] == 0x07e0);
++        advance(250);
++        assert(pixels[120][200] == 0x07e0);
++
++        // Orbit moves a circle's center and a line's endpoint, and overshoot clamps safely.
++        overlay.Show(*Parse("circle 00FF00 160 120 6\nline FFFFFF 160 120 220 120 2\n"
++                            "orbit 0 160 120 60 0 180 400 linear loop 0\n"
++                            "orbit 1 160 120 40 0 90 200 linear once 0\n"
++                            "anim 0 radius 10 1 200 overshoot once 0"), 5);
++        lv_refr_now(display);
++        assert(pixels[120][220] == 0x07e0);
++        advance(200);
++        assert(pixels[180][160] == 0x07e0 && pixels[120][220] == 0);
++        assert(pixels[155][160] == 0xffff);
++
++        // Ping-pong loops back and teardown stops active infinite animations cleanly.
++        overlay.Show(*Parse("circle 00FF00 20 120 6\nanim 0 x 20 200 200 linear pingpong 0"), 5);
++        lv_refr_now(display);
++        advance(200);
++        assert(pixels[120][200] == 0x07e0);
++        advance(200);
++        assert(pixels[120][20] == 0x07e0);
 +    }
 +    assert(!lv_obj_has_flag(face, LV_OBJ_FLAG_HIDDEN));
 +    assert(lv_obj_get_child_count(lv_screen_active()) == 1);
 +    lv_tick_inc(1100);
-+    lv_timer_handler();  // teardown must also remove the pending expiry callback
++    lv_timer_handler();  // teardown must also remove pending expiry and animation callbacks
 +    lv_display_delete(display);
 +    lv_deinit();
 +}
 diff --git a/firmware/tests/show_scene_test.cpp b/firmware/tests/show_scene_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..557e76679ec7d73048544c1a87e9ab54eea9a17f
+index 0000000000000000000000000000000000000000..589186228600cb3479a1f2c0916149d6b2ff6995
 --- /dev/null
 +++ b/firmware/tests/show_scene_test.cpp
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,77 @@
 +// SPDX-License-Identifier: MIT
 +#include <stackchan/show/scene.h>
 +#include <cassert>
@@ -7137,21 +7434,58 @@ index 0000000000000000000000000000000000000000..557e76679ec7d73048544c1a87e9ab54
 +{
 +    auto scene = Parse("rect 111122 0 0 320 240\ncircle FFC24A -1 10 4\nring 99bbff 160 120 90 3\n"
 +                       "line FFC24A -320 -240 639 479 2\nlabel FFC24A 5 30 20 Hello world");
-+    assert(scene && scene->size() == 5);
-+    assert(scene->front().width == 320 && scene->front().height == 240);
-+    assert((*scene)[1].kind == Kind::Circle && (*scene)[1].x == -1 && (*scene)[1].radius == 4);
-+    assert((*scene)[2].color == 0x99bbff && (*scene)[2].stroke == 3);
-+    assert((*scene)[3].x == -320 && (*scene)[3].y == -240 && (*scene)[3].x2 == 639 && (*scene)[3].y2 == 479);
-+    assert(scene->back().text == "Hello world" && scene->back().font_size == 20);
++    assert(scene && scene->commands.size() == 5 && scene->animations.empty());
++    assert(scene->commands.front().width == 320 && scene->commands.front().height == 240);
++    assert(scene->commands[1].kind == Kind::Circle && scene->commands[1].x == -1 && scene->commands[1].radius == 4);
++    assert(scene->commands[2].color == 0x99bbff && scene->commands[2].stroke == 3);
++    assert(scene->commands[3].x == -320 && scene->commands[3].y == -240 &&
++           scene->commands[3].x2 == 639 && scene->commands[3].y2 == 479);
++    assert(scene->commands.back().text == "Hello world" && scene->commands.back().font_size == 20);
 +
 +    const auto symbols = Parse("label FFC24A 0 0 24 20° • OK");
-+    assert(symbols && symbols->front().text == "20° • OK");
++    assert(symbols && symbols->commands.front().text == "20° • OK");
++
++    const auto animated = Parse(
++        "rect 111122 10 100 30 20\ncircle FFC24A 160 120 8\nring 99bbff 160 120 40 2\nline FFFFFF 160 120 160 60 2\n"
++        "anim 0 h 1 120 800 ease_out once 100\n"
++        "anim 1 radius 4 20 600 overshoot pingpong 0\n"
++        "anim 2 width 1 16 500 bounce loop 50\n"
++        "anim 3 x2 -320 639 1000 ease_in once 0\n"
++        "orbit 1 160 120 60 -90 270 2000 linear loop 0");
++    assert(animated && animated->commands.size() == 4 && animated->animations.size() == 5);
++    assert(animated->animations[0].target == 0 && animated->animations[0].prop == AnimProp::H &&
++           animated->animations[0].from == 1 && animated->animations[0].to == 120 &&
++           animated->animations[0].duration_ms == 800 && animated->animations[0].delay_ms == 100 &&
++           animated->animations[0].ease == AnimEase::EaseOut && animated->animations[0].mode == AnimMode::Once);
++    assert(animated->animations[1].prop == AnimProp::Radius && animated->animations[1].ease == AnimEase::Overshoot &&
++           animated->animations[1].mode == AnimMode::PingPong);
++    assert(animated->animations[2].prop == AnimProp::Stroke && animated->animations[2].ease == AnimEase::Bounce &&
++           animated->animations[2].mode == AnimMode::Loop);
++    assert(animated->animations[4].prop == AnimProp::Orbit && animated->animations[4].cx == 160 &&
++           animated->animations[4].cy == 120 && animated->animations[4].orbit_r == 60 &&
++           animated->animations[4].from == -90 && animated->animations[4].to == 270);
 +
 +    for (auto bad : {"", "unknown FFC24A 0 0", "circle 123 0 0 1", "circle FFC24A -321 3 4",
 +                     "circle 00GG00 0 0 1", "rect FFC24A 0 0 0 1", "line FFC24A 0 0 320 480 2",
 +                     "label FFC24A 0 0 18 Hello", "label FFC24A 0 0 16", "label FFC24A 0 0 16 Hi\r",
 +                     "label FFC24A 0 0 20 你好", "label FFC24A 0 0 20 \xE2\x80",
-+                     "circle FFC24A 1 2 3\ninvalid", "ring FFC24A 1 2 3 17", "rect FFC24A 1 2 3 4 extra"}) {
++                     "circle FFC24A 1 2 3\ninvalid", "ring FFC24A 1 2 3 17", "rect FFC24A 1 2 3 4 extra",
++                     "anim 0 x 0 10 500 linear once 0",
++                     "circle FFC24A 1 2 3\nanim 1 x 0 10 500 linear once 0",
++                     "circle FFC24A 1 2 3\nanim 0 w 1 10 500 linear once 0",
++                     "rect FFC24A 1 2 3 4\nanim 0 radius 1 10 500 linear once 0",
++                     "circle FFC24A 1 2 3\nanim 0 width 1 4 500 linear once 0",
++                     "circle FFC24A 1 2 3\nanim 0 x2 0 10 500 linear once 0",
++                     "circle FFC24A 1 2 3\nanim 0 radius 0 10 500 linear once 0",
++                     "circle FFC24A 1 2 3\nanim 0 x 0 10 49 linear once 0",
++                     "circle FFC24A 1 2 3\nanim 0 x 0 10 30001 linear once 0",
++                     "circle FFC24A 1 2 3\nanim 0 x 0 10 500 cubic once 0",
++                     "circle FFC24A 1 2 3\nanim 0 x 0 10 500 linear repeat 0",
++                     "circle FFC24A 1 2 3\nanim 0 x 0 10 500 linear once -1",
++                     "circle FFC24A 1 2 3\nanim 0 x 0 10 500 linear once 0 extra",
++                     "circle FFC24A 1 2 3\norbit 0 160 120 0 0 360 1000 linear loop 0",
++                     "circle FFC24A 1 2 3\norbit 0 160 120 321 0 360 1000 linear loop 0",
++                     "circle FFC24A 1 2 3\norbit 0 160 120 50 -3601 360 1000 linear loop 0"}) {
 +        assert(!Parse(bad));
 +    }
 +    assert(!Parse("label FFC24A 0 0 24 " + std::string(97, 'x')));
@@ -7161,6 +7495,11 @@ index 0000000000000000000000000000000000000000..557e76679ec7d73048544c1a87e9ab54
 +    assert(Parse(many));
 +    assert(!Parse(many + "circle 123456 1 2 3\n"));
 +    assert(!Parse(many + "circle 123456 1 2 3"));
++
++    std::string many_anims = "circle 123456 1 2 3\n";
++    for (size_t i = 0; i < kMaxAnimations; ++i) many_anims += "anim 0 x 0 10 500 linear once 0\n";
++    assert(Parse(many_anims));
++    assert(!Parse(many_anims + "anim 0 x 0 10 500 linear once 0\n"));
 +}
 diff --git a/firmware/tests/speech_window_test.cpp b/firmware/tests/speech_window_test.cpp
 new file mode 100644

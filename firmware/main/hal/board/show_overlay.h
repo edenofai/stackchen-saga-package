@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <cstddef>
+#include <vector>
 #include <lvgl.h>
 #include <stackchan/show/scene.h>
 
@@ -17,10 +19,20 @@ public:
     ~Overlay();
 
 private:
+    struct RunningAnim {
+        Overlay* overlay;
+        size_t index;
+    };
+
+    void StartAnimations();
+    void StopAnimations();
+    static void ApplyAnim(void* var, int32_t value);
+
     lv_obj_t* face_ = nullptr;
     lv_obj_t* panel_ = nullptr;
     lv_timer_t* timer_ = nullptr;
     Scene scene_;
+    std::vector<RunningAnim> running_;
 };
 
 }  // namespace stackchan::show
