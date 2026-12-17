@@ -16,7 +16,7 @@ from .. import llm
 from ..audio import MIC_RATE
 from ..prompts import heard, stamped, with_people
 from ..settings import settings
-from ..status import announce, row
+from ..status import row
 from ..tools import Toolbox, dismiss_show
 from . import agent, charsiu, search, speaker
 from .sentences import split
@@ -308,7 +308,6 @@ class Conversation:
         voicer = asyncio.create_task(voice())
         try:
             quiet = False
-            calls = {}  # the model's tool calls by id, to log each with the result that comes back
             said = HumanMessage(stamped(heard(text, name, sure), self.device.local_now()))
             # Subscribing to "messages" keeps the model requests streamed. Only whole messages from "updates" are
             # read, so no speech can start before a stay_quiet call arrives.
@@ -320,17 +319,14 @@ class Conversation:
                     reply = update["model"]["messages"][-1]
                     # A malformed call still shows what the model meant: silence, or speak() in place of its text.
                     names = {call.get("name") for call in [*reply.tool_calls, *reply.invalid_tool_calls]}
-                    calls.update((call["id"], call) for call in [*reply.tool_calls, *reply.invalid_tool_calls])
                     quiet = quiet or "stay_quiet" in names  # it silences the turn's tool follow-ups too
                     # A message with only tool calls starts the reply as well, showing what was heard while they run.
                     if not quiet and "speak" not in names and (reply.text or reply.tool_calls):
                         await say(reply.text)
-                for result in update.get("tools", {}).get("messages", []):
-                    item = agent.tool_row(calls.get(result.tool_call_id), result)
-                    if item["problem"] or result.name != "speak":  # its words are logged as the reply, as "Heard" is
-                        announce(item)
-                    if not quiet and result.name == "speak" and result.status != "error":
-                        await say(result.text)
+                if not quiet and "tools" in update:
+                    for result in update["tools"]["messages"]:
+                        if result.name == "speak" and result.status != "error":
+                            await say(result.text)
             lines.put_nowait(None)
             await voicer
         finally:

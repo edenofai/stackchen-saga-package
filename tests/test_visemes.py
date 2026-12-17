@@ -301,8 +301,7 @@ class FishSynthesisTest(unittest.TestCase):
             self.speech._load_tts(FISH_MODEL, warmup=True)
             pcm, cues = self.speech._synthesize("Still here.", "english")
         load.assert_called_once_with(self.speech.root)
-        self.assertIn("tts", self.speech.ready)
-        self.assertNotIn("lipsync", self.speech.ready)
+        self.assertEqual(set(self.speech.ready), {"tts"})  # no lip-sync row, as Charsiu did not load
         self.assertTrue(pcm)
         self.assertEqual({pose for pose, _ in cues}, {REST, SCHWA})
 

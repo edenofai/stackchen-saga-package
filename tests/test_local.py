@@ -25,6 +25,7 @@ from stackchan.local.speech import kokoro_voice
 from stackchan.local.vad import Endpointer, FRAME_BYTES as VAD_FRAME
 from stackchan.server import make_app
 from stackchan.settings import settings
+from stackchan.status import row
 from stackchan.tools import HEAD, NATIVE_GESTURES
 from support import FakeSpeech, call, make_people, make_prompts, sse, unstamped
 
@@ -580,7 +581,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await device.receive()).type, WSMsgType.CLOSE)
 
     async def test_home_rows(self):
-        rows = {row["label"]: row for row in await self.backend.describe()}
+        rows = {r["label"]: r for r in await self.backend.describe()}
         self.assertNotIn("Mode", rows)
         model = rows["Language model"]
         self.assertEqual((model["value"], model["note"], model["problem"]), ("test-model", self.base_url, False))
@@ -596,11 +597,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((on_row["Web search"]["value"], on_row["Web search"]["problem"]), ("Tavily", False))
         self.speech.ready["asr"] = 1.04
         self.assertEqual((await self.backend.describe())[1]["note"], "Loaded in 1.0s")
-        self.assertNotIn("Lip-sync", [r["label"] for r in await self.backend.describe()])  # only Fish loads it
+        self.assertNotIn("Lip-sync", rows)  # only Fish loads it
         self.speech.ready["lipsync"] = 0.44
-        lip_sync = [r for r in await self.backend.describe() if r["label"] == "Lip-sync"]
-        self.assertEqual([(r["value"], r["note"], r["problem"]) for r in lip_sync],
-                         [("en_w2v2_tiny_fc_10ms", "Loaded in 0.4s", False)])
+        self.assertEqual((await self.backend.describe())[3], row("Lip-sync", "en_w2v2_tiny_fc_10ms", "Loaded in 0.4s"))
         asked = self.model_lists
         self.assertEqual((await self.backend.describe())[0], model)
         with self.saved(local_model="missing"):
@@ -795,41 +794,30 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("features", self.hello)
                 self.assertEqual(len(speaker.decode(await first_frame(device), SAMPLES)), FRAME_BYTES)
 
-    async def test_replies_are_logged(self):
-        async with asyncio.timeout(10):
-            device, _ = await self.connect([HEAD])
-            self.replies = [
-                sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy"}),
-                    finish="tool_calls"),
-                sse({"content": "I smiled "}, {"content": "at you."}),
-            ]
-            with self.assertLogs(level="INFO") as logs:
-                await self.say(device, "Hello!")
-                await self.reply(device)
-            await device.close()
-            heard = next(i for i, line in enumerate(logs.output) if line.endswith(": Hello!"))
-            self.assertIn("INFO:root:Replied: Hi there! I smiled at you.", logs.output[heard:])
-
-    async def test_each_tool_call_is_logged_with_its_result(self):
+    async def test_replies_and_tool_calls_are_logged(self):
         async def reject(payload):
             return {"isError": True, "content": [{"type": "text", "text": "Move rejected"}]}
 
         async with asyncio.timeout(10):
             device, _ = await self.connect([HEAD])
             self.replies = [
-                sse({"role": "assistant"}, call("express", {"emotion": "happy"}),
+                sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy"}),
                     call("turn_head", {"yaw": 30, "pitch": 40}, index=1), finish="tool_calls"),
-                sse({"role": "assistant"}, call("speak", {"text": "I could not."}), finish="tool_calls"),
+                sse({"role": "assistant"}, call("speak", {"text": "I could not turn."}), finish="tool_calls"),
             ]
             with self.assertLogs(level="INFO") as logs:
                 await self.say(device, "Hello!")
                 await self.reply(device, on_rpc=reject)
             await device.close()
-        self.assertEqual([(r.levelname, r.getMessage()) for r in logs.records if r.getMessage().startswith("Tool:")], [
+        lines = [(r.levelname, r.getMessage()) for r in logs.records]
+        heard = next(i for i, (_, line) in enumerate(lines) if line.endswith(": Hello!"))
+        # The two tools run at once, so their lines come in either order. speak has no line of its own: its words
+        # are logged as the reply, as what was heard is.
+        self.assertCountEqual([line for line in lines[heard:] if line[1].startswith(("Tool:", "Replied:"))], [
             ("INFO", "Tool: express(emotion=happy) — Your expression is now happy."),
             ("WARNING", "Tool: turn_head(yaw=30, pitch=40) — Move rejected"),
-        ])  # speak has no line of its own: its words are logged as the reply, like what was heard
-        self.assertIn("INFO:root:Replied: I could not.", logs.output)
+            ("INFO", "Replied: Hi there! I could not turn."),
+        ])
 
     async def test_wake_word_is_greeted_back(self):
         async with asyncio.timeout(10):
@@ -849,38 +837,28 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
 
 class ToolRowTest(unittest.TestCase):
-    def result(self, content, name="turn_head", status="success"):
-        return ToolMessage(content, name=name, tool_call_id="1", status=status)
-
     def test_row_follows_the_result(self):
-        call = {"id": "1", "name": "search_web", "args": {"query": "weather"}}
-        cases = [
-            (call, self.result('{"message": "You searched the web."}', "search_web"),
-             ("search_web(query=weather)", "You searched the web.", False)),
-            (call, self.result('{"error": "No answer"}', "search_web"), ("search_web(query=weather)", "No answer", True)),
-            (call, self.result("Error invoking tool 'search_web' with kwargs {'query': 'weather'} with error:\n"
-                               " query: bad  input\n Please fix the error and try again.", "search_web", "error"),
-             ("search_web(query=weather)", "query: bad input", True)),
-            (call, self.result("Error: search_web is not a valid tool", "search_web", "error"),
-             ("search_web(query=weather)", "Error: search_web is not a valid tool", True)),
-            (call, self.result("not json", "search_web"), ("search_web(query=weather)", None, False)),
-            (call, self.result("5", "search_web"), ("search_web(query=weather)", None, False)),
-            (None, self.result('{"success": true}', "sleep"), ("sleep()", None, False)),  # a call that is no longer known
-            ({"id": "1", "name": "sleep", "args": '{"oops'}, self.result("Bad call", "sleep", "error"),
-             ('sleep({"oops)', "Bad call", True)),  # arguments the model left malformed
-        ]
-        for request, result, expected in cases:
-            with self.subTest(result=result.content):
-                item = agent.tool_row(request, result)
-                self.assertEqual((item["label"], item["value"], item["note"], item["problem"]), ("Tool", *expected))
+        for content, status, note, problem in [
+            ('{"message": "You searched the web."}', "success", "You searched the web.", False),
+            ('{"error": "No answer"}', "success", "No answer", True),
+            ('{"isError": true, "content": [{"type": "text", "text": "Move rejected"}]}', "success", "Move rejected", True),
+            ("Error invoking tool 'search_web' with kwargs {'query': 'weather'} with error:\n"
+             " query: bad  input\n Please fix the error and try again.", "error", "query: bad input", True),
+            ("Error: search_web is not a valid tool", "error", "Error: search_web is not a valid tool", True),
+            ("not json", "success", None, False),
+            ("5", "success", None, False),
+        ]:
+            with self.subTest(content):
+                result = ToolMessage(content, name="search_web", tool_call_id="1", status=status)
+                self.assertEqual(agent.tool_row({"query": "weather"}, result),
+                                 row("Tool", "search_web(query=weather)", note, problem))
 
     def test_long_drawings_and_errors_stay_on_one_line(self):
         code = "local dot = lv.circle(160,120,8)\n" * 20
-        item = agent.tool_row({"id": "1", "name": "show", "args": {"code": code, "duration": 5}},
-                              self.result('{"error": "' + "x" * 500 + '"}', "show"))
+        item = agent.tool_row({"code": code, "duration": 5},
+                              ToolMessage('{"error": "' + "x" * 500 + '"}', name="show", tool_call_id="1"))
         self.assertRegex(item["value"], r"^show\(code=local dot = lv\.circle\(160,120,8\) local dot = .*…, duration=5\)$")
-        self.assertEqual(len(item["note"]), agent.NOTE_WIDTH)
-        self.assertTrue(item["note"].endswith("…") and "\n" not in item["value"])
+        self.assertEqual(item["note"], "x" * (agent.NOTE_WIDTH - 1) + "…")
 
 
 class TavilyTest(unittest.IsolatedAsyncioTestCase):

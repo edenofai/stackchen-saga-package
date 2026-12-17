@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 
 from .. import llm
-from ..status import row
+from ..status import announce, row
 
 
 SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keeping the last messages word for word
@@ -95,11 +95,24 @@ class EndAfterSpeak(AgentMiddleware):
         return None
 
 
+class ToolLog(AgentMiddleware):
+    """Log each tool call once, with its result. A successful speak is left out: its words are logged as the
+    reply, as "Heard" is."""
+
+    async def awrap_tool_call(self, request, handler):
+        result = await handler(request)
+        if isinstance(result, ToolMessage):
+            item = tool_row(request.tool_call["args"], result)
+            if item["problem"] or result.name != "speak":
+                announce(item)
+        return result
+
+
 def build(model, toolbox, photo, system_prompt, memory, summary):
     # Building is ~1 ms, so each turn gets an agent with whatever tools the robot has reported.
     # EndAfterSpeak goes first so that a finished turn ends before the summary check.
     return create_agent(model, toolbox.langchain_tools(), system_prompt=system_prompt,
-                        middleware=[EndAfterSpeak(), photo, summary], checkpointer=memory)
+                        middleware=[EndAfterSpeak(), ToolLog(), photo, summary], checkpointer=memory)
 
 
 async def close_interrupted_calls(agent, config):
@@ -127,28 +140,22 @@ def outcome(result):
     """(failed, note) for a tool's ToolMessage. Tools return {"error": ...}, or a robot's {"isError": true, ...}
     for a rejected move; a call the model got wrong comes back with status "error"."""
     if result.status == "error":  # LangGraph's "Error invoking tool 'x' with kwargs {...} with error:\n ... Please fix..."
-        return True, result.text.partition(" with error:")[2].removesuffix("Please fix the error and try again.") \
-            or result.text
+        detail = result.text.partition(" with error:")[2].removesuffix("Please fix the error and try again.")
+        return True, detail or result.text
     try:
         data = json.loads(result.text)
     except ValueError:
-        return False, None  # speak() returns its words, which "Replied" logs
+        data = None  # speak() returns its words, which "Replied" logs
     if not isinstance(data, dict):
         return False, None
-    if data.get("error"):
-        return True, data["error"]
     if data.get("isError"):
-        blocks = data.get("content")
-        return True, " ".join(b["text"] for b in blocks if isinstance(b, dict) and "text" in b) \
-            if isinstance(blocks, list) else None
-    return False, data.get("message")
+        return True, " ".join(block.get("text", "") for block in data.get("content") or [])
+    return bool(data.get("error")), data.get("error") or data.get("message")
 
 
-def tool_row(call, result):
+def tool_row(args, result):
     """The row logged for a tool call: "Tool: turn_head(yaw=20, pitch=5) — You are turning the head...", a failure
-    as a warning. call is the model's request, or None when it is no longer known."""
-    args = (call or {}).get("args")
-    shown = ", ".join(f"{key}={shorten(value, ARG_WIDTH)}" for key, value in args.items()) if isinstance(args, dict) \
-        else shorten(args or "", ARG_WIDTH)
+    as a warning."""
+    shown = ", ".join(f"{key}={shorten(value, ARG_WIDTH)}" for key, value in args.items())
     failed, note = outcome(result)
     return row("Tool", f"{result.name}({shown})", shorten(note, NOTE_WIDTH) if note else None, problem=failed)
