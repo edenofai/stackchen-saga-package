@@ -22,6 +22,20 @@ bool Number(std::string_view& line, int& out, int low, int high)
     return result.ec == std::errc{} && result.ptr == end && out >= low && out <= high;
 }
 
+bool ValidLabel(std::string_view text)
+{
+    if (text.size() > 96 || text.find_first_not_of(' ') == text.npos) return false;
+    // The Montserrat text glyphs are printable ASCII plus ° and •.
+    while (!text.empty()) {
+        const char c = text.front();
+        if (c >= ' ' && c <= '~') text.remove_prefix(1);
+        else if (text.compare(0, 2, "°") == 0) text.remove_prefix(2);
+        else if (text.compare(0, 3, "•") == 0) text.remove_prefix(3);
+        else return false;
+    }
+    return true;
+}
+
 bool ParseCommand(std::string_view line, Command& cmd)
 {
     const auto kind = Take(line, ' ');
@@ -45,8 +59,7 @@ bool ParseCommand(std::string_view line, Command& cmd)
     } else if (kind == "label") {
         cmd.kind = Kind::Label;
         if (!Number(line, cmd.font_size, 16, 24) || cmd.font_size % 4 != 0) return false;
-        if (line.size() > 96 || line.find_first_not_of(' ') == line.npos ||
-            std::any_of(line.begin(), line.end(), [](unsigned char c) { return c < 32 || c == 127; })) return false;
+        if (!ValidLabel(line)) return false;
         cmd.text = line;
         return true;
     } else {

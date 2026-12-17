@@ -3,10 +3,8 @@
 import asyncio
 from contextlib import suppress
 import logging
-from math import inf
 from pathlib import Path
 import sys
-from time import monotonic
 
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field, StrictInt
@@ -21,10 +19,12 @@ class ShowArgs(ToolArgs):
     code: str = Field(
         min_length=1, max_length=8192,
         description="Lua for a black 320×240 screen (0,0 at top left). Up to 64 shapes: "
-                    "lv.rect(x,y,w,h,color), lv.circle(cx,cy,r,color), lv.ring(cx,cy,r,color,width), "
+                    "lv.rect(x,y,w,h,color), lv.circle(x,y,radius,color), lv.ring(x,y,radius,color,width), "
                     "lv.line(x,y,x2,y2,color,width), lv.label(text,x,y,size,color). "
                     "Optional: color '#RRGGBB' (default '#FFC24A'), width 1–16 (2), label size 16, 20 or 24 (20). "
-                    "Use short single-line labels (≤96 UTF-8 bytes) and radii 1–160.",
+                    "Use radii 1–160 and single-line labels (≤96 UTF-8 bytes) with printable ASCII, ° or •. "
+                    "Includes math, string.format, string.sub, string.upper, string.lower, string.len, "
+                    "table.insert, table.concat, table.unpack, type and select.",
     )
     duration: StrictInt = Field(default=10, ge=1, le=30, description="Seconds to display the drawing.")
 
@@ -54,16 +54,18 @@ async def compile_scene(code: str) -> str:
                 proc.kill()
             await proc.wait()
     if proc.returncode or not 0 < len(output) <= 4096:
-        detail = error.decode(errors="replace").strip().splitlines()
-        raise ValueError(detail[0][:200] if detail and proc.returncode == 1 else "Drawing failed")
+        if proc.returncode == 65:  # EX_DATAERR from _draw.py
+            detail = error.decode(errors="replace").strip().splitlines()
+            if detail:
+                raise ValueError(detail[0][:200])
+        raise ValueError("Drawing failed")
     return output.decode()
 
 
 async def dismiss_show(ctx: ToolContext) -> None:
     """The event reader handles aborts itself, so it cannot wait for an RPC reply."""
-    if ctx.show_until <= monotonic():
+    if not ctx.show_state.clear():
         return
-    ctx.show_until = 0.0
     try:
         await ctx.device.rpc("tools/call", {"name": SHOW, "arguments": {"scene": "", "duration": 0}},
                              wait_for_reply=False)
@@ -75,25 +77,21 @@ def make_show(ctx: ToolContext) -> BaseTool:
     @tool("show", args_schema=ShowArgs)
     @handle_device_errors
     async def show(code: str, duration: int = 10) -> dict:
-        """Use this to show LVGL graphics to the user."""
-        async with ctx.show_lock:
+        """Use this to show graphics to the user."""
+        state = ctx.show_state
+        async with state.lock:
             scene = await compile_scene(code)
             if ctx.device.sleep:
                 return {"error": "The screen is going to sleep"}
-            previous = ctx.show_until
-            ctx.show_until = inf  # an abort must also dismiss an unacknowledged drawing
+            state.begin()
             accepted = None
             try:
                 accepted = await ctx.device.call_tool(SHOW, scene=scene, duration=duration) is True
             finally:
-                if ctx.show_until == inf:  # sleep may already have cleared it
-                    if accepted is None:  # lost acknowledgement: either scene may still be visible
-                        ctx.show_until = max(previous, monotonic() + duration)
-                    else:
-                        ctx.show_until = monotonic() + duration if accepted else previous
+                still_current = state.settle(accepted, duration)
             if not accepted:
                 return {"error": "The screen rejected the drawing"}
-            if ctx.show_until == 0.0:
+            if not still_current:
                 return {"error": "The drawing was dismissed"}
             return {"success": True, "message": "The drawing is on screen."}
 

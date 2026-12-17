@@ -100,7 +100,7 @@ Try “Draw the solar system and explain it” or “Show me a bar chart of 3, 8
 
 Use the bridge and [firmware](firmware/README.md) from this checkout. After updating, run `uv sync --locked --python 3.14` and restart the bridge. Older robots that don’t advertise `self.screen.show` continue to work without drawings.
 
-The Mac runs each short Lua drawing in a separate process with a restricted environment and limits on memory, time and instructions. Only drawing commands go to the robot. The [drawing API](src/stackchan/tools/show.py) supports rectangles, circles, rings, lines and short labels on a black 320 × 240 screen. Labels use the built-in Montserrat fonts, so some languages and emoji may be missing.
+The Mac runs each short Lua drawing in a separate process with a restricted environment and limits on memory, time and instructions. Only drawing commands go to the robot. The [drawing API](src/stackchan/tools/show.py) supports rectangles, circles, rings, lines and short labels on a black 320 × 240 screen. Labels accept printable ASCII, the degree sign (°) and the bullet (•).
 
 #### Web search
 

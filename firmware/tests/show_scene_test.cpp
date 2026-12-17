@@ -15,9 +15,13 @@ int main()
     assert((*scene)[3].x2 == 319 && (*scene)[3].y2 == 2);
     assert(scene->back().text == "Hello world" && scene->back().font_size == 20);
 
+    const auto symbols = Parse("label FFC24A 0 0 24 20° • OK");
+    assert(symbols && symbols->front().text == "20° • OK");
+
     for (auto bad : {"", "unknown FFC24A 0 0", "circle 123 0 0 1", "circle FFC24A -1 3 4",
                      "circle 00GG00 0 0 1", "rect FFC24A 0 0 0 1", "line FFC24A 0 0 320 240 2",
                      "label FFC24A 0 0 18 Hello", "label FFC24A 0 0 16", "label FFC24A 0 0 16 Hi\r",
+                     "label FFC24A 0 0 20 你好", "label FFC24A 0 0 20 \xE2\x80",
                      "circle FFC24A 1 2 3\ninvalid", "ring FFC24A 1 2 3 17", "rect FFC24A 1 2 3 4 extra"}) {
         assert(!Parse(bad));
     }

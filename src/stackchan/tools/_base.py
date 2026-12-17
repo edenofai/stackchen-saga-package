@@ -1,6 +1,5 @@
 """Shared tool context, schema helpers, and uniform device error handling."""
 
-import asyncio
 import functools
 import logging
 from collections.abc import Awaitable, Callable
@@ -12,6 +11,7 @@ from langchain_core.utils.function_calling import convert_to_openai_function
 from pydantic import BaseModel, ConfigDict
 
 from ._head import HeadController
+from ._show import ShowState
 
 
 class ToolArgs(BaseModel):
@@ -29,8 +29,7 @@ class ToolContext:
         self.device = device
         self.search = search
         self.head = HeadController(device)
-        self.show_lock = asyncio.Lock()
-        self.show_until = 0.0  # monotonic deadline for a possibly visible drawing
+        self.show_state = ShowState()
         self.photo_taken = False
         self.latest_photo: str | None = None  # JPEG data URL kept out of serialized chat history
         self.looked_up = False  # a lookup has returned, and its doubtful face waits for the answer to start
