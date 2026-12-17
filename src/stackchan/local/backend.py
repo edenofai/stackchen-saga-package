@@ -298,11 +298,19 @@ class Conversation:
                 pcm, cues = await speech.synthesize(sentence, language, mouth_cues=self.device.visemes)
                 await voiced.put((sentence, pcm, cues))
 
+        last_spoken = []
+
         async def say(words):
+            nonlocal last_spoken
             if not self.device.speaking:  # show what was heard and start the reply, even with no words yet
                 await self.device.send("stt", text=text)
                 await self.device.start_speaking()
-            for sentence in split(words):
+            # The model may repeat a speak() result in its next reply.
+            sentences = split(words)
+            if not sentences or sentences == last_spoken:
+                return
+            last_spoken = sentences
+            for sentence in sentences:
                 lines.put_nowait(sentence)
 
         voicer = asyncio.create_task(voice())
@@ -319,7 +327,7 @@ class Conversation:
                     reply = update["model"]["messages"][-1]
                     # A malformed call still shows what the model meant: silence, or speak() in place of its text.
                     names = {call.get("name") for call in [*reply.tool_calls, *reply.invalid_tool_calls]}
-                    quiet = quiet or "stay_quiet" in names  # it silences the turn's tool follow-ups too
+                    quiet = quiet or "stay_quiet" in names
                     # A message with only tool calls starts the reply as well, showing what was heard while they run.
                     if not quiet and "speak" not in names and (reply.text or reply.tool_calls):
                         await say(reply.text)

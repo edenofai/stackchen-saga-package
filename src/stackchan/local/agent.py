@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import itertools
 import json
 from importlib import import_module
 
@@ -16,8 +15,6 @@ from ..status import announce, row
 
 
 SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keeping the last messages word for word
-# Tools whose results the model must still answer, even when it spoke before calling them.
-ANSWERED_TOOLS = frozenset({"search_web", "take_photo"})
 ARG_WIDTH, NOTE_WIDTH = 60, 160  # characters of one argument, and of a result, the log line shows
 
 
@@ -81,17 +78,16 @@ class Photo(AgentMiddleware):
         return await handler(request)
 
 
-class EndAfterSpeak(AgentMiddleware):
-    """End the turn once speak() has given the reply, unless a lookup or photo still needs an answer.
-
-    Asked again, the model restates the words it just spoke, and StackChan would say them twice."""
+class EndAfterQuiet(AgentMiddleware):
+    """End a silent turn once all tools called alongside stay_quiet have returned."""
 
     @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state, runtime):
-        results = list(itertools.takewhile(lambda m: isinstance(m, ToolMessage), reversed(state["messages"])))
-        spoke = any(result.name == "speak" and result.status != "error" for result in results)
-        if spoke and not any(result.name in ANSWERED_TOOLS for result in results):
-            return {"jump_to": "end"}
+        for result in reversed(state["messages"]):
+            if not isinstance(result, ToolMessage):
+                break
+            if result.name == "stay_quiet" and result.status != "error":
+                return {"jump_to": "end"}
         return None
 
 
@@ -116,9 +112,9 @@ class ToolLog(AgentMiddleware):
 
 def build(model, toolbox, photo, system_prompt, memory, summary):
     # Building is ~1 ms, so each turn gets an agent with whatever tools the robot has reported.
-    # EndAfterSpeak goes first so that a finished turn ends before the summary check.
+    # End silent turns before the summary check.
     return create_agent(model, toolbox.langchain_tools(), system_prompt=system_prompt,
-                        middleware=[EndAfterSpeak(), ToolLog(), photo, summary], checkpointer=memory)
+                        middleware=[EndAfterQuiet(), ToolLog(), photo, summary], checkpointer=memory)
 
 
 async def close_interrupted_calls(agent, config):

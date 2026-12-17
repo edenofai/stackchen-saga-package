@@ -222,21 +222,26 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             if event == {**event, "type": "tts", "state": "stop"}:
                 return events, frames
 
-    async def test_show_during_spoken_reply(self):
+    async def test_speak_then_show_in_one_turn(self):
         async def acknowledge(payload):
             return {"content": [{"type": "text", "text": "true"}]}
 
         async with asyncio.timeout(10):
             device, _ = await self.connect([tools.SHOW])
-            self.replies = [sse(call("show", {"code": "lv.circle(160,120,50)", "duration": 7}),
-                                call("speak", {"text": "A circle."}, index=1), finish="tool_calls")]
+            self.replies = [
+                sse(call("speak", {"text": "I'll draw it."}), finish="tool_calls"),
+                sse(call("show", {"code": "lv.circle(160,120,50)", "duration": 7}),
+                    call("speak", {"text": "A circle."}, index=1, call_id="description"), finish="tool_calls"),
+                sse({"content": "A circle."}),
+            ]
             await self.say(device, "Show me a circle.")
             events, frames = await self.reply(device, acknowledge)
+            self.assertEqual(len(self.requests), 3)
             self.assertEqual(self.rpcs, [{"name": tools.SHOW, "arguments": {
                 "scene": "circle FFC24A 160 120 50", "duration": 7}}])
             self.assertIn(("mcp", None), events)
             self.assertGreater(frames, 0)
-            self.assertEqual(self.speech.spoken, [("A circle.", "english")])
+            self.assertEqual(self.speech.spoken, [("I'll draw it.", "english"), ("A circle.", "english")])
             await device.close()
 
     async def test_silent_show_and_abort(self):
@@ -250,8 +255,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             device, _ = await self.connect([tools.SHOW])
             self.replies = [sse(call("show", {"code": "lv.label('Hi',30,60)"}),
-                                call("stay_quiet", {}, index=1), finish="tool_calls"),
-                            sse({"content": "Hi."})]
+                                call("stay_quiet", {}, index=1), finish="tool_calls")]
             await self.say(device, "Show Hi silently.")
             request = (await device.receive_json())["payload"]
             self.assertEqual(request["params"], {"name": tools.SHOW, "arguments": {
@@ -649,15 +653,22 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body["model"], "claude-sonnet-4-6")
             self.requests.append(body)
             self.assertIn("speak", [tool["name"] for tool in body["tools"]])
+            content = body["messages"][-1]["content"]
+            if isinstance(content, list) and content[0]["type"] == "tool_result":
+                block = {"type": "text", "text": ""}
+                delta = {"type": "text_delta", "text": "Hello from Claude!"}
+                reason = "end_turn"
+            else:
+                block = {"type": "tool_use", "id": "toolu_1", "name": "speak", "input": {}}
+                delta = {"type": "input_json_delta", "partial_json": '{"text":"Hello from Claude!"}'}
+                reason = "tool_use"
             events = [
                 {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
                  "model": body["model"], "content": [], "usage": {"input_tokens": 10, "output_tokens": 1}}},
-                {"type": "content_block_start", "index": 0,
-                 "content_block": {"type": "tool_use", "id": "toolu_1", "name": "speak", "input": {}}},
-                {"type": "content_block_delta", "index": 0,
-                 "delta": {"type": "input_json_delta", "partial_json": '{"text":"Hello from Claude!"}'}},
+                {"type": "content_block_start", "index": 0, "content_block": block},
+                {"type": "content_block_delta", "index": 0, "delta": delta},
                 {"type": "content_block_stop", "index": 0},
-                {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 8}},
+                {"type": "message_delta", "delta": {"stop_reason": reason}, "usage": {"output_tokens": 8}},
                 {"type": "message_stop"},
             ]
             text = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
@@ -669,7 +680,10 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.requests.append(body)
             self.assertIn("speak", [f["name"] for tool in body["tools"] for f in tool["functionDeclarations"]])
             self.assertIn("Hello from Claude!", json.dumps(body["contents"]))
-            part = {"functionCall": {"name": "speak", "args": {"text": "Hello from Gemini!"}}}
+            if "functionResponse" in body["contents"][-1]["parts"][0]:
+                part = {"text": "Hello from Gemini!"}
+            else:
+                part = {"functionCall": {"name": "speak", "args": {"text": "Hello from Gemini!"}}}
             event = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}]}
             return web.Response(text=f"data: {json.dumps(event)}\n\n", content_type="text/event-stream")
 
@@ -686,6 +700,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             cloud = llm.CLOUD[provider]._replace(url=str(upstream.make_url("")).rstrip("/"))
             os.environ[cloud.key_env] = key
             self.speech.spoken.clear()
+            self.requests.clear()
             options = {f"{provider}_model": model, f"{provider}_reasoning": effort}
             with mock.patch.dict(llm.CLOUD, {provider: cloud}), self.saved(provider=provider, **options):
                 async with asyncio.timeout(15):
@@ -694,14 +709,15 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                     await self.reply(device)
                     await device.close()
                 self.assertEqual(self.speech.spoken, [(f"Hello from {cloud.label}!", "english")])
+                self.assertEqual(len(self.requests), 2)
+                return self.requests[0]
 
-        await check_reply("anthropic", "claude-sonnet-4-6", "claude-key")
-        await check_reply("gemini", "models/gemini-2.5-flash-lite", "gemini-key", "none")
-        await check_reply("gemini", "gemini-2.5-flash", "gemini-key")
+        claude_request = await check_reply("anthropic", "claude-sonnet-4-6", "claude-key")
+        lite = await check_reply("gemini", "models/gemini-2.5-flash-lite", "gemini-key", "none")
+        flash = await check_reply("gemini", "gemini-2.5-flash", "gemini-key")
         # The robot uses the same Gemini API as the picker even on a Mac configured for Vertex AI.
         with mock.patch.dict(os.environ, GOOGLE_GENAI_USE_VERTEXAI="true", GOOGLE_GENAI_API_VERSION="v1"):
-            await check_reply("gemini", "gemini-3-flash-preview", "gemini-key")
-        claude_request, lite, flash, preview = self.requests
+            preview = await check_reply("gemini", "gemini-3-flash-preview", "gemini-key")
         self.assertEqual(claude_request["output_config"]["effort"], "low")
         self.assertEqual(claude_request["thinking"], {"type": "adaptive", "display": "omitted"})
         self.assertEqual(lite["generationConfig"]["thinkingConfig"], {"thinking_budget": 0})
@@ -804,6 +820,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy"}),
                     call("turn_head", {"yaw": 30, "pitch": 40}, index=1), finish="tool_calls"),
                 sse({"role": "assistant"}, call("speak", {"text": "I could not turn."}), finish="tool_calls"),
+                sse({"content": "I could not turn."}),
             ]
             with self.assertLogs(level="INFO") as logs:
                 await self.say(device, "Hello!")
